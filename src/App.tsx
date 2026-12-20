@@ -81,7 +81,7 @@ export default function App() {
         onOpenChat={() => handleOpenChat()}
       />
       <main>
-        <HeroSection onOpenChat={() => handleOpenChat()} />
+        <HeroSection theme={theme} onOpenChat={() => handleOpenChat()} />
         <SampleStudioSection onOpenChat={handleOpenChat} />
         <HowItWorksSection />
         <AdvantagesSection />

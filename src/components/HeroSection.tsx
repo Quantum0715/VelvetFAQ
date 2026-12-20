@@ -1,13 +1,13 @@
-import { useState } from 'react';
-import { ArrowRight, ShieldCheck } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
+import type { ThemeMode } from '../App';
+import HeroAiCharacter3D from './HeroAiCharacter3D';
 
 interface HeroSectionProps {
+  theme: ThemeMode;
   onOpenChat: () => void;
 }
 
-export default function HeroSection({ onOpenChat }: HeroSectionProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-
+export default function HeroSection({ theme, onOpenChat }: HeroSectionProps) {
   return (
     <section
       id="top"
@@ -50,27 +50,12 @@ export default function HeroSection({ onOpenChat }: HeroSectionProps) {
         </div>
 
         <div className="flex items-stretch lg:col-span-6">
-          <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--vf-border)] bg-[var(--vf-surface)] shadow-xl">
-            {!imgFailed ? (
-              <img
-                src="/src/assets/images/velvet_faq_hero_1797754177237.jpg"
-                alt="Architectural layered glass and matte ceramic forms styled for VelvetFAQ"
-                referrerPolicy="no-referrer"
-                onError={() => setImgFailed(true)}
-                className="aspect-video h-full w-full object-cover sepia-[0.48] saturate-[0.72] brightness-[0.94] contrast-[1.04] dark:brightness-[0.86] lg:min-h-[380px]"
-              />
-            ) : (
-              <div className="flex aspect-video h-full min-h-[320px] w-full flex-col items-center justify-center bg-[var(--vf-surface)] p-8 text-center">
-                <ShieldCheck className="h-12 w-12 text-[var(--vf-text)]" aria-hidden="true" />
-                <p className="mt-3 font-display text-xl text-[var(--vf-text)]">
-                  VelvetFAQ Studio
-                </p>
-              </div>
-            )}
+          <div className="flex w-full flex-col overflow-hidden rounded-2xl border border-[var(--vf-border)] bg-[var(--vf-surface)] shadow-xl">
+            <div className="flex-1">
+              <HeroAiCharacter3D theme={theme} />
+            </div>
 
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent dark:from-[#002147]/80" />
-
-            <div className="absolute right-4 bottom-4 left-4 flex items-center justify-between gap-4 rounded-xl border border-[var(--vf-border)] bg-[var(--vf-surface)]/92 px-4 py-3 backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--vf-border)] bg-[var(--vf-surface)] px-5 py-3">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-[var(--vf-text)]">
                   Zero-PII Architecture

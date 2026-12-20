@@ -92,3 +92,163 @@
     scroll-behavior: auto;
   }
 }
+
+@keyframes vf-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+
+@keyframes vf-shadow {
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.16;
+  }
+  50% {
+    transform: scaleX(0.84);
+    opacity: 0.09;
+  }
+}
+
+@keyframes vf-blink {
+  0%,
+  44%,
+  48%,
+  92%,
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+  46%,
+  94% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes vf-wave {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(10deg);
+  }
+  50% {
+    transform: rotate(-6deg);
+  }
+  75% {
+    transform: rotate(8deg);
+  }
+}
+
+@keyframes vf-float-a {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(1.5deg);
+  }
+}
+
+@keyframes vf-float-b {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(1.5deg);
+  }
+  50% {
+    transform: translateY(7px) rotate(-1.5deg);
+  }
+}
+
+@keyframes vf-pulse-ring {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.28;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.5;
+  }
+}
+
+@keyframes vf-sparkle {
+  0%,
+  100% {
+    transform: scale(0.85);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+}
+
+.vf-bob {
+  animation: vf-bob 3.6s ease-in-out infinite;
+}
+
+.vf-shadow {
+  transform-origin: 220px 258px;
+  animation: vf-shadow 3.6s ease-in-out infinite;
+}
+
+.vf-eye-blink {
+  transform-origin: center 114px;
+  animation: vf-blink 5.2s ease-in-out infinite;
+}
+
+.vf-arm-wave {
+  transform-origin: 292px 190px;
+  animation: vf-wave 2.6s ease-in-out infinite;
+}
+
+.vf-arm-wave-fast {
+  animation: vf-wave 0.65s ease-in-out infinite;
+}
+
+.vf-float-left {
+  transform-origin: 83px 118px;
+  animation: vf-float-a 4.4s ease-in-out infinite;
+}
+
+.vf-float-right {
+  transform-origin: 358px 120px;
+  animation: vf-float-b 4.8s ease-in-out infinite;
+}
+
+.vf-pulse-ring {
+  transform-origin: 220px 152px;
+  animation: vf-pulse-ring 4.2s ease-in-out infinite;
+}
+
+.vf-sparkle {
+  transform-origin: 128px 68px;
+  animation: vf-sparkle 2.8s ease-in-out infinite;
+}
+
+.vf-sparkle-delayed {
+  transform-origin: 312px 70px;
+  animation: vf-sparkle 2.8s ease-in-out 1.4s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vf-bob,
+  .vf-shadow,
+  .vf-eye-blink,
+  .vf-arm-wave,
+  .vf-arm-wave-fast,
+  .vf-float-left,
+  .vf-float-right,
+  .vf-pulse-ring,
+  .vf-sparkle,
+  .vf-sparkle-delayed {
+    animation: none;
+  }
+}
