@@ -1,38 +1,35 @@
-import { handleParseDocument } from '../faqService';
+import type { ServerResponse } from 'node:http';
+import { handleParseDocument } from '../parseCore';
+import {
+  getClientIpFromReq,
+  readJsonBodyFromNodeReq,
+  sendJson,
+  type NodeHttpRequest,
+} from './nodeAdapter';
 
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-};
+export default async function handler(
+  req: NodeHttpRequest,
+  res: ServerResponse,
+): Promise<void> {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    sendJson(res, 405, { error: 'Method not allowed.' });
+    return;
+  }
 
-function getClientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]?.trim() || 'anonymous';
-  return request.headers.get('x-real-ip') || 'anonymous';
-}
-
-export async function POST(request: Request): Promise<Response> {
-  let payload: unknown = null;
+  let payload: unknown;
   try {
-    payload = await request.json();
+    payload = await readJsonBodyFromNodeReq(req);
   } catch {
-    return Response.json(
-      { error: 'Invalid JSON request body.' },
-      { status: 400, headers: SECURITY_HEADERS },
-    );
+    sendJson(res, 400, { error: 'Invalid JSON request body.' });
+    return;
   }
 
   try {
-    const result = await handleParseDocument(payload, getClientIp(request));
-    return Response.json(result.body, {
-      status: result.status,
-      headers: SECURITY_HEADERS,
-    });
+    const result = await handleParseDocument(payload, getClientIpFromReq(req));
+    sendJson(res, result.status, result.body);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Document parsing error.';
-    return Response.json(
-      { error: message },
-      { status: 500, headers: SECURITY_HEADERS },
-    );
+    sendJson(res, 500, { error: message });
   }
 }

@@ -1,14 +1,4 @@
-// src/server/faqService.ts
-import mammoth from "mammoth";
-import { GoogleGenAI } from "@google/genai";
-
-// src/utils/rag.ts
-var MAX_TEXT_DOC_BYTES = 1 * 1024 * 1024;
-var MAX_PDF_BYTES = 5 * 1024 * 1024;
-var MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-var MAX_DOCX_BYTES = 4 * 1024 * 1024;
-
-// src/server/faqService.ts
+// src/server/healthCore.ts
 var MODEL_ID = "gemini-helium";
 function getHealthPayload() {
   return {
@@ -18,25 +8,29 @@ function getHealthPayload() {
   };
 }
 
+// src/server/vercel/nodeAdapter.ts
+function sendJson(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.end(JSON.stringify(payload));
+}
+
 // src/server/vercel/health.ts
-var SECURITY_HEADERS = {
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer"
-};
-async function GET() {
+async function handler(req, res) {
   try {
-    return Response.json(getHealthPayload(), {
-      status: 200,
-      headers: SECURITY_HEADERS
-    });
+    if (req.method && req.method !== "GET" && req.method !== "HEAD") {
+      res.setHeader("Allow", "GET, HEAD");
+      sendJson(res, 405, { error: "Method not allowed." });
+      return;
+    }
+    sendJson(res, 200, getHealthPayload());
   } catch (err) {
     const message = err instanceof Error ? err.message : "Health check failed.";
-    return Response.json(
-      { ok: false, error: message },
-      { status: 500, headers: SECURITY_HEADERS }
-    );
+    sendJson(res, 500, { ok: false, error: message });
   }
 }
 export {
-  GET
+  handler as default
 };

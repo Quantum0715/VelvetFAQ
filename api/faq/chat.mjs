@@ -1,5 +1,4 @@
-// src/server/faqService.ts
-import mammoth from "mammoth";
+// src/server/chatCore.ts
 import { GoogleGenAI } from "@google/genai";
 
 // src/utils/security.ts
@@ -189,25 +188,13 @@ function normalizeImageMime(mimeType, fileName) {
   return "image/jpeg";
 }
 
-// src/server/faqService.ts
+// src/server/healthCore.ts
 var MODEL_ID = "gemini-helium";
+
+// src/server/sharedHelpers.ts
 var rateBuckets = /* @__PURE__ */ new Map();
 var RATE_WINDOW_MS = 6e4;
 var RATE_MAX_REQUESTS = 30;
-var cachedApiKey;
-var cachedAiClient = null;
-function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  if (!cachedAiClient || cachedApiKey !== apiKey) {
-    cachedApiKey = apiKey;
-    cachedAiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-    });
-  }
-  return cachedAiClient;
-}
 function isRateLimited(clientKey) {
   const now = Date.now();
   const timestamps = (rateBuckets.get(clientKey) ?? []).filter(
@@ -223,6 +210,22 @@ function isRateLimited(clientKey) {
 }
 function isCleanBase64(value) {
   return value.length > 0 && /^[A-Za-z0-9+/=]+$/.test(value);
+}
+
+// src/server/chatCore.ts
+var cachedApiKey;
+var cachedAiClient = null;
+function getAiClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!cachedAiClient || cachedApiKey !== apiKey) {
+    cachedApiKey = apiKey;
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+  }
+  return cachedAiClient;
 }
 async function handleFaqChat(rawBody, clientIp = "anonymous") {
   if (isRateLimited(clientIp)) {
@@ -447,40 +450,70 @@ ${c.text}`),
   }
 }
 
-// src/server/vercel/chat.ts
-var SECURITY_HEADERS = {
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer"
-};
-function getClientIp(request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "anonymous";
-  return request.headers.get("x-real-ip") || "anonymous";
+// src/server/vercel/nodeAdapter.ts
+function sendJson(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.end(JSON.stringify(payload));
 }
-async function POST(request) {
-  let payload = null;
+function getClientIpFromReq(req) {
+  const fwd = req.headers["x-forwarded-for"];
+  if (typeof fwd === "string" && fwd.trim()) {
+    return fwd.split(",")[0]?.trim() || "anonymous";
+  }
+  if (Array.isArray(fwd) && fwd[0]) {
+    return fwd[0].split(",")[0]?.trim() || "anonymous";
+  }
+  const realIp = req.headers["x-real-ip"];
+  if (typeof realIp === "string" && realIp.trim()) {
+    return realIp.trim();
+  }
+  return req.socket?.remoteAddress || "anonymous";
+}
+async function readJsonBodyFromNodeReq(req) {
+  if (req.body !== void 0) {
+    if (typeof req.body === "string") {
+      return req.body ? JSON.parse(req.body) : {};
+    }
+    if (Buffer.isBuffer(req.body)) {
+      const str = req.body.toString("utf8");
+      return str ? JSON.parse(str) : {};
+    }
+    return req.body;
+  }
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  return JSON.parse(raw);
+}
+
+// src/server/vercel/chat.ts
+async function handler(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    sendJson(res, 405, { error: "Method not allowed." });
+    return;
+  }
+  let payload;
   try {
-    payload = await request.json();
+    payload = await readJsonBodyFromNodeReq(req);
   } catch {
-    return Response.json(
-      { error: "Invalid JSON request body." },
-      { status: 400, headers: SECURITY_HEADERS }
-    );
+    sendJson(res, 400, { error: "Invalid JSON request body." });
+    return;
   }
   try {
-    const result = await handleFaqChat(payload, getClientIp(request));
-    return Response.json(result.body, {
-      status: result.status,
-      headers: SECURITY_HEADERS
-    });
+    const result = await handleFaqChat(payload, getClientIpFromReq(req));
+    sendJson(res, result.status, result.body);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected FAQ server error.";
-    return Response.json(
-      { error: message },
-      { status: 500, headers: SECURITY_HEADERS }
-    );
+    sendJson(res, 500, { error: message });
   }
 }
 export {
-  POST
+  handler as default
 };

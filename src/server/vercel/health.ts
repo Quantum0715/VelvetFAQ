@@ -1,21 +1,20 @@
-import { getHealthPayload } from '../faqService';
+import type { ServerResponse } from 'node:http';
+import { getHealthPayload } from '../healthCore';
+import { sendJson, type NodeHttpRequest } from './nodeAdapter';
 
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-};
-
-export async function GET(): Promise<Response> {
+export default async function handler(
+  req: NodeHttpRequest,
+  res: ServerResponse,
+): Promise<void> {
   try {
-    return Response.json(getHealthPayload(), {
-      status: 200,
-      headers: SECURITY_HEADERS,
-    });
+    if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD');
+      sendJson(res, 405, { error: 'Method not allowed.' });
+      return;
+    }
+    sendJson(res, 200, getHealthPayload());
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Health check failed.';
-    return Response.json(
-      { ok: false, error: message },
-      { status: 500, headers: SECURITY_HEADERS },
-    );
+    sendJson(res, 500, { ok: false, error: message });
   }
 }
