@@ -348,8 +348,8 @@ export const CHAT_STARTER_PROMPTS: Array<{ title: string; prompt: string }> = [
     prompt: 'How does VelvetFAQ block prompt injection and protect sensitive information?',
   },
   {
-    title: 'AI Model Architecture',
-    prompt: 'Explain how Gemini Helium works behind the scenes in this FAQ studio.',
+    title: 'Document & Image RAG',
+    prompt: 'How can I upload documents or images and ask questions from them?',
   },
   {
     title: 'API Key Isolation',

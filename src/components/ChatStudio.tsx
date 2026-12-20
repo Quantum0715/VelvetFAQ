@@ -871,7 +871,7 @@ export default function ChatStudio({
                 {activeSession.title}
               </h1>
               <p className="truncate text-xs text-[var(--vf-kicker)]">
-                VelvetFAQ Studio · Gemini Helium
+                VelvetFAQ Studio · Privacy-First FAQ Assistant
                 {activeKnowledge.length > 0 ? ` · ${activeKnowledge.length} RAG indexed` : ''}
               </p>
             </div>
@@ -1398,8 +1398,8 @@ export default function ChatStudio({
 
               {inspectedItem.kind === 'pdf' && (
                 <div className="rounded-xl border border-[var(--vf-border)] bg-[var(--vf-bg)] p-4 text-sm text-[var(--vf-text-muted)]">
-                  This PDF is attached directly to Gemini Helium via multimodal document blocks so
-                  tables, headings, and text across pages can answer your FAQ questions accurately.
+                  This PDF is attached directly to the VelvetFAQ document engine so tables,
+                  headings, and text across pages can answer your FAQ questions accurately.
                 </div>
               )}
 
@@ -1461,7 +1461,7 @@ export default function ChatStudio({
                 • Uploaded documents are sanitized against indirect injection and accidental secrets.
               </li>
               <li>• Script tags, SQL clauses, and sensitive IDs are rejected before sending.</li>
-              <li>• The built-in Gemini API key stays strictly on the Express server.</li>
+              <li>• All AI provider keys stay strictly isolated on the backend server.</li>
               <li>• Conversations are stored locally in your browser with zero tracking.</li>
             </ul>
           </div>

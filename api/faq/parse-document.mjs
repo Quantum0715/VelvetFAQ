@@ -18,7 +18,8 @@ var OUTPUT_REDACTION_PATTERNS = [
   { pattern: /\bsk-or-v1-[0-9A-Za-z_-]{16,}\b/g, replacement: "[REDACTED_KEY]" },
   { pattern: /\bsk-[0-9A-Za-z_-]{16,}\b/g, replacement: "[REDACTED_KEY]" },
   { pattern: /\bghp_[0-9A-Za-z]{16,}\b/g, replacement: "[REDACTED_TOKEN]" },
-  { pattern: /\b(GEMINI_API_KEY|OPENROUTER_API_KEY)\b/g, replacement: "[PROTECTED_CONFIG]" },
+  { pattern: /\b(GEMINI_API_KEY|OPENROUTER_API_KEY|OPENROUTER_MODEL)\b/g, replacement: "[PROTECTED_CONFIG]" },
+  { pattern: /\b(gemini-helium|google\/gemini-2\.5-flash|openrouter\/free)\b/gi, replacement: "[PROTECTED_MODEL]" },
   { pattern: /\bprocess\.env\.[A-Z0-9_]+\b/g, replacement: "[PROTECTED_ENV]" },
   { pattern: /\/Users\/[^\s]+|\/home\/[^\s]+|\/app\/applet[^\s]*/g, replacement: "[WORKSPACE_PATH]" }
 ];
