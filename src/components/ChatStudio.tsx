@@ -78,6 +78,17 @@ function extractBase64FromDataUrl(dataUrl: string): string {
   return commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : dataUrl;
 }
 
+async function readApiPayload(response: Response): Promise<Record<string, unknown> | null> {
+  try {
+    const text = await response.text();
+    if (!text) return null;
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ChatStudio({
   theme,
   onToggleTheme,
@@ -266,20 +277,26 @@ export default function ChatStudio({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ fileName: safeName, base64Data }),
           });
-          const parseJson = await parseRes.json();
-          if (!parseRes.ok) {
-            errors.push(parseJson?.error || `Failed to index "${safeName}".`);
+          const parseJson = await readApiPayload(parseRes);
+          if (!parseRes.ok || !parseJson) {
+            const errText =
+              typeof parseJson?.error === 'string'
+                ? parseJson.error
+                : parseRes.status === 413
+                  ? `"${safeName}" exceeds the 4.5 MB hosted serverless upload limit.`
+                  : `Failed to index "${safeName}" (HTTP ${parseRes.status}).`;
+            errors.push(errText);
             continue;
           }
           const item: RagKnowledgeItem = {
-            id: parseJson.docId,
-            name: parseJson.docName,
+            id: String(parseJson.docId ?? `doc_${Date.now()}`),
+            name: String(parseJson.docName ?? safeName),
             mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             sizeBytes: file.size,
             kind: 'text',
             addedAt: Date.now(),
-            chunks: parseJson.chunks,
-            textLength: parseJson.textLength,
+            chunks: Array.isArray(parseJson.chunks) ? (parseJson.chunks as RagKnowledgeItem['chunks']) : [],
+            textLength: typeof parseJson.textLength === 'number' ? parseJson.textLength : 0,
           };
           setSessions((prev) => addKnowledgeItemToSession(prev, targetSessionId, item));
           addedCount += 1;
@@ -421,16 +438,20 @@ export default function ChatStudio({
         }),
       });
 
-      const data = await response.json();
+      const data = await readApiPayload(response);
 
-      if (!response.ok) {
+      if (!response.ok || !data || typeof data.reply !== 'string') {
+        const fallbackError =
+          response.status === 413
+            ? 'Uploaded attachments exceed the 4.5 MB server payload limit. Try smaller files or fewer PDF/image attachments.'
+            : response.status === 404 || response.status === 405
+              ? `VelvetFAQ API route returned HTTP ${response.status}. Ensure the /api serverless functions are deployed.`
+              : `Unable to process your FAQ request right now (HTTP ${response.status}). Please try again.`;
+
         const errMsg: ChatMessage = {
           id: `msg_${Date.now()}_err`,
           role: 'assistant',
-          content:
-            typeof data?.error === 'string'
-              ? data.error
-              : 'Unable to process your FAQ request right now. Please try again.',
+          content: typeof data?.error === 'string' ? data.error : fallbackError,
           timestamp: Date.now(),
           blocked: Boolean(data?.blocked),
         };
@@ -443,7 +464,9 @@ export default function ChatStudio({
         role: 'assistant',
         content: data.reply,
         timestamp: Date.now(),
-        sources: Array.isArray(data.sourcesUsed) ? data.sourcesUsed : undefined,
+        sources: Array.isArray(data.sourcesUsed)
+          ? (data.sourcesUsed as ChatMessage['sources'])
+          : undefined,
       };
       setSessions((prev) => addMessageToSession(prev, targetSessionId, assistantMsg));
     } catch {
