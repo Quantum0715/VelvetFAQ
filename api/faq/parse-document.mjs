@@ -4,7 +4,8 @@ import mammoth from "mammoth";
 // src/utils/security.ts
 var SENSITIVE_INPUT_PATTERNS = [
   /\bAIza[0-9A-Za-z_-]{20,}\b/,
-  /\bsk-[0-9A-Za-z]{20,}\b/,
+  /\bsk-or-v1-[0-9A-Za-z_-]{16,}\b/,
+  /\bsk-[0-9A-Za-z_-]{20,}\b/,
   /\bghp_[0-9A-Za-z]{20,}\b/,
   /\b\d{3}-\d{2}-\d{4}\b/,
   // SSN-like pattern
@@ -14,9 +15,10 @@ var SENSITIVE_INPUT_PATTERNS = [
 ];
 var OUTPUT_REDACTION_PATTERNS = [
   { pattern: /\bAIza[0-9A-Za-z_-]{16,}\b/g, replacement: "[REDACTED_KEY]" },
-  { pattern: /\bsk-[0-9A-Za-z]{16,}\b/g, replacement: "[REDACTED_KEY]" },
+  { pattern: /\bsk-or-v1-[0-9A-Za-z_-]{16,}\b/g, replacement: "[REDACTED_KEY]" },
+  { pattern: /\bsk-[0-9A-Za-z_-]{16,}\b/g, replacement: "[REDACTED_KEY]" },
   { pattern: /\bghp_[0-9A-Za-z]{16,}\b/g, replacement: "[REDACTED_TOKEN]" },
-  { pattern: /\bGEMINI_API_KEY\b/g, replacement: "[PROTECTED_CONFIG]" },
+  { pattern: /\b(GEMINI_API_KEY|OPENROUTER_API_KEY)\b/g, replacement: "[PROTECTED_CONFIG]" },
   { pattern: /\bprocess\.env\.[A-Z0-9_]+\b/g, replacement: "[PROTECTED_ENV]" },
   { pattern: /\/Users\/[^\s]+|\/home\/[^\s]+|\/app\/applet[^\s]*/g, replacement: "[WORKSPACE_PATH]" }
 ];
