@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Light Mode (Default): Cream backgrounds + Oxford Navy buttons, bubbles & text */
+:root {
+  --vf-bg: #F7EFE2;
+  --vf-bg-alt: #EFE4D2;
+  --vf-surface: #FFF9F0;
+  --vf-surface-hover: #E6D8C2;
+  --vf-border: #D2C1A6;
+  --vf-border-strong: #002147;
+  --vf-text: #002147;
+  --vf-text-muted: #244066;
+  --vf-kicker: #7A5A32;
+  --vf-accent: #002147;
+  --vf-accent-hover: #0B3366;
+  --vf-on-accent: #F7EFE2;
+  --vf-bubble-user: #002147;
+  --vf-bubble-user-text: #F7EFE2;
+  --vf-bubble-ai: #FFF9F0;
+  --vf-hero-bg: radial-gradient(circle at 78% 18%, #FFF9F0 0%, #F7EFE2 48%, #EADCC6 100%);
+  --vf-modal-backdrop: rgba(0, 33, 71, 0.55);
+}
+
+/* Dark Mode: Oxford Navy backgrounds + Cream buttons, bubbles & text */
+.dark {
+  --vf-bg: #002147;
+  --vf-bg-alt: #001835;
+  --vf-surface: #0A2D5C;
+  --vf-surface-hover: #123B72;
+  --vf-border: #1A467D;
+  --vf-border-strong: #F7EFE2;
+  --vf-text: #F7EFE2;
+  --vf-text-muted: #D5C6AE;
+  --vf-kicker: #D2B48C;
+  --vf-accent: #F7EFE2;
+  --vf-accent-hover: #FFF9F0;
+  --vf-on-accent: #002147;
+  --vf-bubble-user: #F7EFE2;
+  --vf-bubble-user-text: #002147;
+  --vf-bubble-ai: #0A2D5C;
+  --vf-hero-bg: radial-gradient(circle at 78% 18%, #0E3A70 0%, #062A56 42%, #002147 85%);
+  --vf-modal-backdrop: rgba(0, 20, 43, 0.8);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--vf-bg);
+    color: var(--vf-text);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  h1, h2, .font-display {
+    font-family: 'Fraunces', Georgia, serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Subtle custom scrollbar matching active Light/Dark theme */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--vf-bg-alt);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vf-border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vf-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

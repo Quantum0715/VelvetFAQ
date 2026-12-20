@@ -1,0 +1,8 @@
+{
+  "name": "VelvetFAQ",
+  "description": "An AI-powered FAQ chatbot studio with prompt-injection security, local chat history management, and architectural flow overview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
