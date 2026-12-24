@@ -13,10 +13,7 @@ import {
   sanitizeFileName,
   type RagSourceRef,
 } from '../utils/rag';
-import {
-  DEFAULT_OPENROUTER_MODEL,
-  FALLBACK_OPENROUTER_FREE_MODEL,
-} from './healthCore';
+import { getFreeOpenRouterCandidateModels } from './healthCore';
 import { isCleanBase64, isRateLimited, type ServiceResult } from './sharedHelpers';
 
 interface IncomingHistoryItem {
@@ -68,8 +65,9 @@ async function callOpenRouterModel(params: {
   history: IncomingHistoryItem[];
   promptText: string;
   attachments: SafeAttachment[];
+  timeoutMs: number;
 }): Promise<{ ok: boolean; status: number; reply?: string; error?: string; model: string }> {
-  const { apiKey, model, systemInstruction, history, promptText, attachments } = params;
+  const { apiKey, model, systemInstruction, history, promptText, attachments, timeoutMs } = params;
 
   type OpenRouterContentBlock =
     | { type: 'text'; text: string }
@@ -117,7 +115,7 @@ async function callOpenRouterModel(params: {
         model,
         messages,
       }),
-      signal: AbortSignal.timeout(22_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     const rawText = await response.text();
@@ -179,80 +177,73 @@ async function callOpenRouterWithAutoRetry(params: {
   promptText: string;
   attachments: SafeAttachment[];
 }): Promise<ServiceResult> {
-  const configuredModel = process.env.OPENROUTER_MODEL?.trim();
-  const primaryModel = configuredModel || DEFAULT_OPENROUTER_MODEL;
+  const candidates = getFreeOpenRouterCandidateModels(params.attachments.length > 0);
+  const totalDeadlineMs = Date.now() + 26_000;
 
-  const firstAttempt = await callOpenRouterModel({
-    ...params,
-    model: primaryModel,
-  });
+  let lastFailure: { ok: boolean; status: number; error?: string; model: string } | null = null;
+  let sawRateLimit = false;
 
-  if (firstAttempt.ok && firstAttempt.reply) {
-    return {
-      status: 200,
-      body: {
-        reply: firstAttempt.reply,
-        model: firstAttempt.model,
-        provider: 'openrouter',
-      },
-    };
-  }
+  for (let i = 0; i < candidates.length; i++) {
+    const remainingMs = totalDeadlineMs - Date.now();
+    if (i > 0 && remainingMs < 1_800) {
+      break;
+    }
 
-  // If no custom OPENROUTER_MODEL was forced and credits/model lookup failed (402/404), retry with OpenRouter's free router
-  if (
-    !configuredModel &&
-    primaryModel !== FALLBACK_OPENROUTER_FREE_MODEL &&
-    (firstAttempt.status === 402 || firstAttempt.status === 404)
-  ) {
-    const freeAttempt = await callOpenRouterModel({
+    const model = candidates[i];
+    const hasMoreFallbacks = i < candidates.length - 1;
+    const timeoutMs = hasMoreFallbacks
+      ? Math.max(1_800, Math.min(8_500, remainingMs))
+      : Math.max(1_800, Math.min(12_000, remainingMs));
+
+    const attempt = await callOpenRouterModel({
       ...params,
-      model: FALLBACK_OPENROUTER_FREE_MODEL,
+      model,
+      timeoutMs,
     });
-    if (freeAttempt.ok && freeAttempt.reply) {
+
+    if (attempt.ok && attempt.reply) {
       return {
         status: 200,
         body: {
-          reply: freeAttempt.reply,
-          model: freeAttempt.model,
+          reply: attempt.reply,
+          model: attempt.model,
           provider: 'openrouter',
+          fallbackUsed: i > 0,
+        },
+      };
+    }
+
+    lastFailure = attempt;
+    if (attempt.status === 429) {
+      sawRateLimit = true;
+    }
+
+    // Invalid/revoked API key cannot be recovered by trying another free model
+    if (attempt.status === 401 || attempt.status === 403) {
+      return {
+        status: attempt.status,
+        body: {
+          error:
+            'Unable to authenticate with OpenRouter API. Please verify OPENROUTER_API_KEY in Vercel Environment Variables or .env.',
         },
       };
     }
   }
 
-  if (firstAttempt.status === 401 || firstAttempt.status === 403) {
-    return {
-      status: firstAttempt.status,
-      body: {
-        error:
-          'Unable to authenticate with OpenRouter API. Please verify OPENROUTER_API_KEY in Vercel Environment Variables or .env.',
-      },
-    };
-  }
-
-  if (firstAttempt.status === 402) {
-    return {
-      status: 402,
-      body: {
-        error:
-          'OpenRouter account has insufficient credits for this model. Try setting OPENROUTER_MODEL=openrouter/free or adding OpenRouter credits.',
-      },
-    };
-  }
-
-  if (firstAttempt.status === 429) {
+  if (sawRateLimit) {
     return {
       status: 429,
       body: {
-        error: 'OpenRouter API rate quota reached. Please wait a moment and try again.',
+        error:
+          'All free AI models are temporarily busy right now. Please wait a few seconds and try again.',
       },
     };
   }
 
   return {
-    status: firstAttempt.status >= 400 ? firstAttempt.status : 502,
+    status: lastFailure && lastFailure.status >= 400 ? lastFailure.status : 503,
     body: {
-      error: `OpenRouter FAQ service error: ${firstAttempt.error || 'Request failed.'}`,
+      error: `Free AI service error: ${lastFailure?.error || 'All free models are currently busy. Please try again in a moment.'}`,
     },
   };
 }

@@ -232,7 +232,7 @@ export const TECH_STACK_NODES: TechStackNode[] = [
     layer: 'AI Engine',
     role: 'Chat & Multimodal RAG API',
     details:
-      'Powered strictly via OPENROUTER_API_KEY with NLP-preprocessed RAG context, multimodal PDF/image support, and automatic openrouter/free fallback.',
+      'Powered strictly via OPENROUTER_API_KEY using free OpenRouter models (:free) with automatic multi-model failover if any model is busy, plus NLP-preprocessed RAG support.',
   },
 ];
 
@@ -284,7 +284,7 @@ export const FOOTER_INFO_ITEMS: FooterInfoItem[] = [
     summary:
       'VelvetFAQ connects exclusively via server-side OpenRouter API calls with OPENROUTER_API_KEY.',
     bullets: [
-      'Supports configurable OPENROUTER_MODEL with automatic fallback to openrouter/free.',
+      'Uses OpenRouter free models only (:free / openrouter/free) with automatic failover when one model is busy.',
       'Handles text, PDF, and image FAQ questions with NLP-preprocessed RAG context.',
       'Called strictly from the backend server with zero client-side key exposure.',
     ],

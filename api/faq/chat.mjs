@@ -468,8 +468,49 @@ function normalizeImageMime(mimeType, fileName) {
 }
 
 // src/server/healthCore.ts
-var DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash";
-var FALLBACK_OPENROUTER_FREE_MODEL = "openrouter/free";
+var DEFAULT_OPENROUTER_MODEL = "openrouter/free";
+var FREE_OPENROUTER_TEXT_MODELS = [
+  "openrouter/free",
+  "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "z-ai/glm-5.3:free",
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "particle-ai/particle-1:free",
+  "liquid/lfm-3-1.7b:free"
+];
+var FREE_OPENROUTER_MULTIMODAL_MODELS = [
+  "openrouter/free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "particle-ai/particle-1:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+];
+function isFreeOpenRouterModel(modelId) {
+  const trimmed = typeof modelId === "string" ? modelId.trim() : "";
+  return trimmed === "openrouter/free" || trimmed.endsWith(":free");
+}
+function resolveActiveOpenRouterModel() {
+  const configured = process.env.OPENROUTER_MODEL?.trim();
+  if (configured && isFreeOpenRouterModel(configured)) {
+    return configured;
+  }
+  return DEFAULT_OPENROUTER_MODEL;
+}
+function getFreeOpenRouterCandidateModels(hasAttachments = false) {
+  const primary = resolveActiveOpenRouterModel();
+  const baseList = hasAttachments ? FREE_OPENROUTER_MULTIMODAL_MODELS : FREE_OPENROUTER_TEXT_MODELS;
+  const seen = /* @__PURE__ */ new Set();
+  const candidates = [];
+  for (const candidate of [primary, ...baseList]) {
+    const trimmed = candidate.trim();
+    if (!trimmed || !isFreeOpenRouterModel(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    candidates.push(trimmed);
+  }
+  return candidates;
+}
 
 // src/server/sharedHelpers.ts
 var rateBuckets = /* @__PURE__ */ new Map();
@@ -513,7 +554,7 @@ function extractOpenRouterText(data) {
   return "";
 }
 async function callOpenRouterModel(params) {
-  const { apiKey, model: model2, systemInstruction, history, promptText, attachments } = params;
+  const { apiKey, model: model2, systemInstruction, history, promptText, attachments, timeoutMs } = params;
   const userContent = attachments.length === 0 ? promptText : [
     ...attachments.map(
       (att) => att.kind === "image" ? {
@@ -548,7 +589,7 @@ async function callOpenRouterModel(params) {
         model: model2,
         messages
       }),
-      signal: AbortSignal.timeout(22e3)
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const rawText = await response.text();
     let parsed = null;
@@ -588,66 +629,59 @@ async function callOpenRouterModel(params) {
   }
 }
 async function callOpenRouterWithAutoRetry(params) {
-  const configuredModel = process.env.OPENROUTER_MODEL?.trim();
-  const primaryModel = configuredModel || DEFAULT_OPENROUTER_MODEL;
-  const firstAttempt = await callOpenRouterModel({
-    ...params,
-    model: primaryModel
-  });
-  if (firstAttempt.ok && firstAttempt.reply) {
-    return {
-      status: 200,
-      body: {
-        reply: firstAttempt.reply,
-        model: firstAttempt.model,
-        provider: "openrouter"
-      }
-    };
-  }
-  if (!configuredModel && primaryModel !== FALLBACK_OPENROUTER_FREE_MODEL && (firstAttempt.status === 402 || firstAttempt.status === 404)) {
-    const freeAttempt = await callOpenRouterModel({
+  const candidates = getFreeOpenRouterCandidateModels(params.attachments.length > 0);
+  const totalDeadlineMs = Date.now() + 26e3;
+  let lastFailure = null;
+  let sawRateLimit = false;
+  for (let i = 0; i < candidates.length; i++) {
+    const remainingMs = totalDeadlineMs - Date.now();
+    if (i > 0 && remainingMs < 1800) {
+      break;
+    }
+    const model2 = candidates[i];
+    const hasMoreFallbacks = i < candidates.length - 1;
+    const timeoutMs = hasMoreFallbacks ? Math.max(1800, Math.min(8500, remainingMs)) : Math.max(1800, Math.min(12e3, remainingMs));
+    const attempt = await callOpenRouterModel({
       ...params,
-      model: FALLBACK_OPENROUTER_FREE_MODEL
+      model: model2,
+      timeoutMs
     });
-    if (freeAttempt.ok && freeAttempt.reply) {
+    if (attempt.ok && attempt.reply) {
       return {
         status: 200,
         body: {
-          reply: freeAttempt.reply,
-          model: freeAttempt.model,
-          provider: "openrouter"
+          reply: attempt.reply,
+          model: attempt.model,
+          provider: "openrouter",
+          fallbackUsed: i > 0
+        }
+      };
+    }
+    lastFailure = attempt;
+    if (attempt.status === 429) {
+      sawRateLimit = true;
+    }
+    if (attempt.status === 401 || attempt.status === 403) {
+      return {
+        status: attempt.status,
+        body: {
+          error: "Unable to authenticate with OpenRouter API. Please verify OPENROUTER_API_KEY in Vercel Environment Variables or .env."
         }
       };
     }
   }
-  if (firstAttempt.status === 401 || firstAttempt.status === 403) {
-    return {
-      status: firstAttempt.status,
-      body: {
-        error: "Unable to authenticate with OpenRouter API. Please verify OPENROUTER_API_KEY in Vercel Environment Variables or .env."
-      }
-    };
-  }
-  if (firstAttempt.status === 402) {
-    return {
-      status: 402,
-      body: {
-        error: "OpenRouter account has insufficient credits for this model. Try setting OPENROUTER_MODEL=openrouter/free or adding OpenRouter credits."
-      }
-    };
-  }
-  if (firstAttempt.status === 429) {
+  if (sawRateLimit) {
     return {
       status: 429,
       body: {
-        error: "OpenRouter API rate quota reached. Please wait a moment and try again."
+        error: "All free AI models are temporarily busy right now. Please wait a few seconds and try again."
       }
     };
   }
   return {
-    status: firstAttempt.status >= 400 ? firstAttempt.status : 502,
+    status: lastFailure && lastFailure.status >= 400 ? lastFailure.status : 503,
     body: {
-      error: `OpenRouter FAQ service error: ${firstAttempt.error || "Request failed."}`
+      error: `Free AI service error: ${lastFailure?.error || "All free models are currently busy. Please try again in a moment."}`
     }
   };
 }

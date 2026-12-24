@@ -1,15 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getHealthPayload, handleFaqChat, handleParseDocument } from './faqService';
+import {
+  DEFAULT_OPENROUTER_MODEL,
+  FREE_OPENROUTER_MULTIMODAL_MODELS,
+  FREE_OPENROUTER_TEXT_MODELS,
+  getFreeOpenRouterCandidateModels,
+  getHealthPayload,
+  handleFaqChat,
+  handleParseDocument,
+  isFreeOpenRouterModel,
+} from './faqService';
 import { sanitizeAiResponse, validateAndSanitizePrompt } from '../utils/security';
 
-test('getHealthPayload returns OpenRouter model identifier and provider status safely', () => {
-  const payload = getHealthPayload();
-  assert.equal(payload.ok, true);
-  assert.equal(typeof payload.model, 'string');
-  assert.equal(typeof payload.configured, 'boolean');
-  assert.equal(typeof payload.providers.openrouter, 'boolean');
-  assert.equal('gemini' in payload.providers, false);
+test('getHealthPayload returns free-only OpenRouter model configuration safely', () => {
+  const prevModel = process.env.OPENROUTER_MODEL;
+  process.env.OPENROUTER_MODEL = 'google/gemini-2.5-flash'; // paid override must be ignored
+  try {
+    const payload = getHealthPayload();
+    assert.equal(payload.ok, true);
+    assert.equal(payload.model, DEFAULT_OPENROUTER_MODEL);
+    assert.equal(payload.freeModelsOnly, true);
+    assert.ok(Array.isArray(payload.fallbackModels) && payload.fallbackModels.length >= 4);
+    assert.ok(payload.fallbackModels.every((id) => isFreeOpenRouterModel(id)));
+    assert.equal(typeof payload.configured, 'boolean');
+    assert.equal(typeof payload.providers.openrouter, 'boolean');
+    assert.equal('gemini' in payload.providers, false);
+  } finally {
+    if (prevModel !== undefined) process.env.OPENROUTER_MODEL = prevModel;
+    else delete process.env.OPENROUTER_MODEL;
+  }
+});
+
+test('getFreeOpenRouterCandidateModels prioritizes custom :free override and selects multimodal free models for attachments', () => {
+  const prevModel = process.env.OPENROUTER_MODEL;
+  process.env.OPENROUTER_MODEL = 'google/gemma-4-31b-it:free';
+  try {
+    const textCandidates = getFreeOpenRouterCandidateModels(false);
+    assert.equal(textCandidates[0], 'google/gemma-4-31b-it:free');
+    assert.ok(textCandidates.includes('openrouter/free'));
+    assert.equal(textCandidates.length, FREE_OPENROUTER_TEXT_MODELS.length);
+    assert.ok(textCandidates.every((m) => isFreeOpenRouterModel(m)));
+
+    const mediaCandidates = getFreeOpenRouterCandidateModels(true);
+    assert.equal(mediaCandidates[0], 'google/gemma-4-31b-it:free');
+    assert.equal(mediaCandidates.length, FREE_OPENROUTER_MULTIMODAL_MODELS.length);
+    assert.ok(mediaCandidates.every((m) => isFreeOpenRouterModel(m)));
+  } finally {
+    if (prevModel !== undefined) process.env.OPENROUTER_MODEL = prevModel;
+    else delete process.env.OPENROUTER_MODEL;
+  }
 });
 
 test('security utilities block and redact OpenRouter sk-or-v1 API keys', () => {
@@ -47,18 +86,22 @@ test('handleFaqChat returns clear 503 guidance when OPENROUTER_API_KEY is missin
   }
 });
 
-test('handleFaqChat calls OpenRouter directly when OPENROUTER_API_KEY is configured', async () => {
+test('handleFaqChat calls OpenRouter free model directly when OPENROUTER_API_KEY is configured', async () => {
   const prevOpenRouter = process.env.OPENROUTER_API_KEY;
+  const prevModel = process.env.OPENROUTER_MODEL;
   const origFetch = globalThis.fetch;
 
   process.env.OPENROUTER_API_KEY = 'sk-or-v1-testmockkey1234567890abcdef';
+  delete process.env.OPENROUTER_MODEL;
 
-  globalThis.fetch = (async (url: string | URL | Request) => {
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     assert.equal(String(url), 'https://openrouter.ai/api/v1/chat/completions');
+    const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+    assert.ok(isFreeOpenRouterModel(body.model));
     return new Response(
       JSON.stringify({
-        model: 'google/gemini-2.5-flash',
-        choices: [{ message: { content: 'Hello from OpenRouter!' } }],
+        model: 'openrouter/free',
+        choices: [{ message: { content: 'Hello from OpenRouter free!' } }],
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
@@ -68,15 +111,18 @@ test('handleFaqChat calls OpenRouter directly when OPENROUTER_API_KEY is configu
     const res = await handleFaqChat({ message: 'hlo' }, 'test-client-or-only');
     assert.equal(res.status, 200);
     assert.equal(res.body.provider, 'openrouter');
-    assert.equal(res.body.reply, 'Hello from OpenRouter!');
+    assert.equal(res.body.fallbackUsed, false);
+    assert.equal(res.body.reply, 'Hello from OpenRouter free!');
   } finally {
     globalThis.fetch = origFetch;
     if (prevOpenRouter !== undefined) process.env.OPENROUTER_API_KEY = prevOpenRouter;
     else delete process.env.OPENROUTER_API_KEY;
+    if (prevModel !== undefined) process.env.OPENROUTER_MODEL = prevModel;
+    else delete process.env.OPENROUTER_MODEL;
   }
 });
 
-test('handleFaqChat auto-falls back to openrouter/free when default OpenRouter model returns 402/404', async () => {
+test('handleFaqChat automatically fails over across free models when earlier models are busy (429/503/empty)', async () => {
   const prevOpenRouter = process.env.OPENROUTER_API_KEY;
   const prevModel = process.env.OPENROUTER_MODEL;
   const origFetch = globalThis.fetch;
@@ -90,31 +136,73 @@ test('handleFaqChat auto-falls back to openrouter/free when default OpenRouter m
     requestedModels.push(String(body.model ?? ''));
     if (requestedModels.length === 1) {
       return new Response(
-        JSON.stringify({ error: { message: 'Insufficient credits' } }),
-        { status: 402, headers: { 'Content-Type': 'application/json' } },
+        JSON.stringify({ error: { message: 'Model is temporarily busy / rate limited' } }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (requestedModels.length === 2) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Upstream temporarily unavailable' } }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (requestedModels.length === 3) {
+      return new Response(
+        JSON.stringify({ model: body.model, choices: [{ message: { content: '   ' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
     return new Response(
       JSON.stringify({
-        model: 'openrouter/free',
-        choices: [{ message: { content: 'Free router reply succeeded.' } }],
+        model: body.model,
+        choices: [{ message: { content: 'Backup free model answered cleanly!' } }],
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
   }) as typeof fetch;
 
   try {
-    const res = await handleFaqChat({ message: 'What is VelvetFAQ?' }, 'test-client-free-router');
+    const res = await handleFaqChat({ message: 'What is VelvetFAQ?' }, 'test-client-free-failover');
     assert.equal(res.status, 200);
-    assert.deepEqual(requestedModels, ['google/gemini-2.5-flash', 'openrouter/free']);
+    assert.deepEqual(requestedModels, FREE_OPENROUTER_TEXT_MODELS.slice(0, 4));
+    assert.ok(requestedModels.every((m) => isFreeOpenRouterModel(m)));
     assert.equal(res.body.provider, 'openrouter');
-    assert.equal(res.body.reply, 'Free router reply succeeded.');
+    assert.equal(res.body.fallbackUsed, true);
+    assert.equal(res.body.model, FREE_OPENROUTER_TEXT_MODELS[3]);
+    assert.equal(res.body.reply, 'Backup free model answered cleanly!');
   } finally {
     globalThis.fetch = origFetch;
     if (prevOpenRouter !== undefined) process.env.OPENROUTER_API_KEY = prevOpenRouter;
     else delete process.env.OPENROUTER_API_KEY;
     if (prevModel !== undefined) process.env.OPENROUTER_MODEL = prevModel;
     else delete process.env.OPENROUTER_MODEL;
+  }
+});
+
+test('handleFaqChat stops immediately on 401 invalid API key without trying all fallback models', async () => {
+  const prevOpenRouter = process.env.OPENROUTER_API_KEY;
+  const origFetch = globalThis.fetch;
+
+  process.env.OPENROUTER_API_KEY = 'sk-or-v1-invalidmockkey1234567890abcdef';
+
+  let callCount = 0;
+  globalThis.fetch = (async () => {
+    callCount += 1;
+    return new Response(
+      JSON.stringify({ error: { message: 'User not found.' } }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await handleFaqChat({ message: 'Hello?' }, 'test-client-401-stop');
+    assert.equal(res.status, 401);
+    assert.equal(callCount, 1);
+    assert.match(String(res.body.error), /authenticate with OpenRouter/i);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevOpenRouter !== undefined) process.env.OPENROUTER_API_KEY = prevOpenRouter;
+    else delete process.env.OPENROUTER_API_KEY;
   }
 });
 
@@ -132,7 +220,7 @@ test('handleFaqChat forwards model-confidentiality system instruction on model c
     capturedSystemPrompt = parsedBody.messages?.[0]?.content ?? '';
     return new Response(
       JSON.stringify({
-        model: 'google/gemini-2.5-flash',
+        model: 'openrouter/free',
         choices: [
           {
             message: {
