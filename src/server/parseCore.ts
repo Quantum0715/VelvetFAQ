@@ -1,5 +1,6 @@
 import mammoth from 'mammoth';
 import { sanitizeDocumentText } from '../utils/security';
+import { preprocessTextWithNlp } from '../utils/nlpPreprocessing';
 import { MAX_DOCX_BYTES, chunkDocumentText, sanitizeFileName } from '../utils/rag';
 import { isCleanBase64, isRateLimited, type ServiceResult } from './sharedHelpers';
 
@@ -41,6 +42,7 @@ export async function handleParseDocument(
     const cleanName = sanitizeFileName(rawName);
     const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const cleanText = sanitizeDocumentText(result.value ?? '');
+    const nlpSummary = preprocessTextWithNlp(cleanText);
     const chunks = chunkDocumentText(docId, cleanName, cleanText);
 
     if (chunks.length === 0) {
@@ -57,6 +59,11 @@ export async function handleParseDocument(
         docName: cleanName,
         textLength: cleanText.length,
         chunks,
+        nlpStats: {
+          sentenceCount: nlpSummary.sentences.length,
+          topKeywords: nlpSummary.keywords.slice(0, 8),
+          entityCount: nlpSummary.entities.length,
+        },
       },
     };
   } catch {

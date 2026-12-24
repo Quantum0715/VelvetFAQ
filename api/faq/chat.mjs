@@ -304,6 +304,134 @@ function buildFaqSystemInstruction(hasRagContext = false) {
   return lines.join("\n");
 }
 
+// src/utils/nlpPreprocessing.ts
+import winkNLP from "wink-nlp";
+import model from "wink-eng-lite-web-model";
+var EXTRA_FAQ_STOP_WORDS = /* @__PURE__ */ new Set([
+  // English conversational filler words
+  "please",
+  "tell",
+  "explain",
+  "give",
+  "help",
+  "need",
+  "want",
+  "know",
+  "using",
+  "use",
+  // Common Hinglish / Hindi-Romanized FAQ stopwords
+  "kya",
+  "hai",
+  "hain",
+  "ka",
+  "ki",
+  "ke",
+  "ko",
+  "se",
+  "mein",
+  "me",
+  "par",
+  "pe",
+  "aur",
+  "batao",
+  "bataiye",
+  "baare",
+  "bare",
+  "yeh",
+  "ye",
+  "woh",
+  "wo",
+  "kaise",
+  "kab",
+  "kahan",
+  "kyun",
+  "kar",
+  "karo",
+  "kr",
+  "karna",
+  "rahi",
+  "raha",
+  "hota",
+  "hoti",
+  "iskaa",
+  "iska",
+  "iske",
+  "isme",
+  "usme"
+]);
+var HIGH_SIGNAL_POS = /* @__PURE__ */ new Set(["NOUN", "PROPN", "VERB", "ADJ", "NUM"]);
+var nlpInstance = null;
+function getNlpEngine() {
+  if (!nlpInstance) {
+    nlpInstance = winkNLP(model);
+  }
+  return nlpInstance;
+}
+function normalizeLemmaToken(rawLemma) {
+  const cleaned = rawLemma.toLowerCase().trim().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+  if (cleaned.length < 2) return "";
+  return cleaned;
+}
+function preprocessTextWithNlp(text) {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return {
+      sentences: [],
+      tokens: [],
+      lemmas: [],
+      keywords: [],
+      entities: []
+    };
+  }
+  const nlp = getNlpEngine();
+  const doc = nlp.readDoc(trimmed);
+  const sentences = doc.sentences().out().map((s) => s.trim()).filter(Boolean);
+  const lemmaIts = nlp.its.lemma;
+  const tokens = [];
+  const lemmas = [];
+  const keywordWeights = /* @__PURE__ */ new Map();
+  doc.tokens().each((token) => {
+    const type = String(token.out(nlp.its.type));
+    if (type === "punctuation" || type === "symbol" || type === "tabCRLF") {
+      return;
+    }
+    const rawToken = token.out().trim();
+    if (!rawToken) return;
+    const normalizedRaw = normalizeLemmaToken(rawToken);
+    const rawLemma = String(token.out(lemmaIts) || rawToken);
+    const normalizedLemma = normalizeLemmaToken(rawLemma);
+    if (!normalizedRaw && !normalizedLemma) return;
+    const isStopWord = Boolean(token.out(nlp.its.stopWordFlag)) || EXTRA_FAQ_STOP_WORDS.has(normalizedRaw) || EXTRA_FAQ_STOP_WORDS.has(normalizedLemma);
+    if (isStopWord) return;
+    const finalLemma = normalizedLemma || normalizedRaw;
+    tokens.push(normalizedRaw || finalLemma);
+    lemmas.push(finalLemma);
+    const pos = String(token.out(nlp.its.pos));
+    const weight = HIGH_SIGNAL_POS.has(pos) ? pos === "PROPN" || pos === "NOUN" ? 2 : 1.5 : 1;
+    keywordWeights.set(finalLemma, (keywordWeights.get(finalLemma) ?? 0) + weight);
+  });
+  const keywords = Array.from(keywordWeights.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([word]) => word);
+  const rawEntities = doc.entities().out(nlp.its.detail);
+  const seenEntities = /* @__PURE__ */ new Set();
+  const entities = [];
+  for (const ent of rawEntities) {
+    const value = typeof ent?.value === "string" ? ent.value.trim() : "";
+    const type = typeof ent?.type === "string" ? ent.type.trim() : "";
+    if (!value || !type) continue;
+    const key = `${type}:${value.toLowerCase()}`;
+    if (seenEntities.has(key)) continue;
+    seenEntities.add(key);
+    entities.push({ value, type });
+  }
+  return {
+    sentences,
+    tokens,
+    lemmas,
+    keywords,
+    entities
+  };
+}
+
 // src/utils/rag.ts
 var ALLOWED_IMAGE_MIMES = /* @__PURE__ */ new Set([
   "image/png",
@@ -398,7 +526,7 @@ function extractOpenRouterText(data) {
   return "";
 }
 async function callOpenRouterModel(params) {
-  const { apiKey, model, systemInstruction, history, promptText, attachments } = params;
+  const { apiKey, model: model2, systemInstruction, history, promptText, attachments } = params;
   const userContent = attachments.length === 0 ? promptText : [
     ...attachments.map(
       (att) => att.kind === "image" ? {
@@ -430,7 +558,7 @@ async function callOpenRouterModel(params) {
         "X-Title": "VelvetFAQ"
       },
       body: JSON.stringify({
-        model,
+        model: model2,
         messages
       }),
       signal: AbortSignal.timeout(18e3)
@@ -448,7 +576,7 @@ async function callOpenRouterModel(params) {
         ok: false,
         status: response.status,
         error: sanitizeAiResponse(apiErrMsg),
-        model
+        model: model2
       };
     }
     const reply = sanitizeAiResponse(extractOpenRouterText(parsed));
@@ -457,10 +585,10 @@ async function callOpenRouterModel(params) {
         ok: false,
         status: 502,
         error: "OpenRouter returned an empty response.",
-        model
+        model: model2
       };
     }
-    const usedModel = parsed && typeof parsed === "object" && "model" in parsed && typeof parsed.model === "string" ? parsed.model : model;
+    const usedModel = parsed && typeof parsed === "object" && "model" in parsed && typeof parsed.model === "string" ? parsed.model : model2;
     return { ok: true, status: 200, reply, model: usedModel };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unable to reach OpenRouter API.";
@@ -468,7 +596,7 @@ async function callOpenRouterModel(params) {
       ok: false,
       status: 502,
       error: sanitizeAiResponse(message),
-      model
+      model: model2
     };
   }
 }
@@ -664,9 +792,12 @@ ${c.text}`),
     "</retrieved_knowledge_context>"
   ].join("\n\n") : "";
   const attachmentReminder = safeAttachments.length > 0 ? `Attached Knowledge Files: ${safeAttachments.map((a) => `${a.name} (${a.kind.toUpperCase()})`).join(", ")}` : "";
+  const queryNlp = hasRagContext ? preprocessTextWithNlp(validation.sanitizedText) : null;
+  const nlpKeywordsNote = queryNlp && queryNlp.keywords.length > 0 ? `NLP Focus Terms: ${queryNlp.keywords.slice(0, 8).join(", ")}` : "";
   const currentUserPromptText = [
     ragPromptPrefix,
     attachmentReminder,
+    nlpKeywordsNote,
     `User FAQ Question: ${validation.sanitizedText}`
   ].filter(Boolean).join("\n\n");
   const effectivePromptText = hasRagContext ? currentUserPromptText : validation.sanitizedText;

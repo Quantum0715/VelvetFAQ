@@ -55,6 +55,142 @@ function sanitizeDocumentText(rawText) {
   return clean;
 }
 
+// src/utils/nlpPreprocessing.ts
+import winkNLP from "wink-nlp";
+import model from "wink-eng-lite-web-model";
+var EXTRA_FAQ_STOP_WORDS = /* @__PURE__ */ new Set([
+  // English conversational filler words
+  "please",
+  "tell",
+  "explain",
+  "give",
+  "help",
+  "need",
+  "want",
+  "know",
+  "using",
+  "use",
+  // Common Hinglish / Hindi-Romanized FAQ stopwords
+  "kya",
+  "hai",
+  "hain",
+  "ka",
+  "ki",
+  "ke",
+  "ko",
+  "se",
+  "mein",
+  "me",
+  "par",
+  "pe",
+  "aur",
+  "batao",
+  "bataiye",
+  "baare",
+  "bare",
+  "yeh",
+  "ye",
+  "woh",
+  "wo",
+  "kaise",
+  "kab",
+  "kahan",
+  "kyun",
+  "kar",
+  "karo",
+  "kr",
+  "karna",
+  "rahi",
+  "raha",
+  "hota",
+  "hoti",
+  "iskaa",
+  "iska",
+  "iske",
+  "isme",
+  "usme"
+]);
+var HIGH_SIGNAL_POS = /* @__PURE__ */ new Set(["NOUN", "PROPN", "VERB", "ADJ", "NUM"]);
+var nlpInstance = null;
+function getNlpEngine() {
+  if (!nlpInstance) {
+    nlpInstance = winkNLP(model);
+  }
+  return nlpInstance;
+}
+function normalizeLemmaToken(rawLemma) {
+  const cleaned = rawLemma.toLowerCase().trim().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+  if (cleaned.length < 2) return "";
+  return cleaned;
+}
+function segmentSentencesNlp(text) {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const nlp = getNlpEngine();
+  const doc = nlp.readDoc(trimmed);
+  const rawSentences = doc.sentences().out();
+  return rawSentences.map((s) => s.trim()).filter(Boolean);
+}
+function preprocessTextWithNlp(text) {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return {
+      sentences: [],
+      tokens: [],
+      lemmas: [],
+      keywords: [],
+      entities: []
+    };
+  }
+  const nlp = getNlpEngine();
+  const doc = nlp.readDoc(trimmed);
+  const sentences = doc.sentences().out().map((s) => s.trim()).filter(Boolean);
+  const lemmaIts = nlp.its.lemma;
+  const tokens = [];
+  const lemmas = [];
+  const keywordWeights = /* @__PURE__ */ new Map();
+  doc.tokens().each((token) => {
+    const type = String(token.out(nlp.its.type));
+    if (type === "punctuation" || type === "symbol" || type === "tabCRLF") {
+      return;
+    }
+    const rawToken = token.out().trim();
+    if (!rawToken) return;
+    const normalizedRaw = normalizeLemmaToken(rawToken);
+    const rawLemma = String(token.out(lemmaIts) || rawToken);
+    const normalizedLemma = normalizeLemmaToken(rawLemma);
+    if (!normalizedRaw && !normalizedLemma) return;
+    const isStopWord = Boolean(token.out(nlp.its.stopWordFlag)) || EXTRA_FAQ_STOP_WORDS.has(normalizedRaw) || EXTRA_FAQ_STOP_WORDS.has(normalizedLemma);
+    if (isStopWord) return;
+    const finalLemma = normalizedLemma || normalizedRaw;
+    tokens.push(normalizedRaw || finalLemma);
+    lemmas.push(finalLemma);
+    const pos = String(token.out(nlp.its.pos));
+    const weight = HIGH_SIGNAL_POS.has(pos) ? pos === "PROPN" || pos === "NOUN" ? 2 : 1.5 : 1;
+    keywordWeights.set(finalLemma, (keywordWeights.get(finalLemma) ?? 0) + weight);
+  });
+  const keywords = Array.from(keywordWeights.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([word]) => word);
+  const rawEntities = doc.entities().out(nlp.its.detail);
+  const seenEntities = /* @__PURE__ */ new Set();
+  const entities = [];
+  for (const ent of rawEntities) {
+    const value = typeof ent?.value === "string" ? ent.value.trim() : "";
+    const type = typeof ent?.type === "string" ? ent.type.trim() : "";
+    if (!value || !type) continue;
+    const key = `${type}:${value.toLowerCase()}`;
+    if (seenEntities.has(key)) continue;
+    seenEntities.add(key);
+    entities.push({ value, type });
+  }
+  return {
+    sentences,
+    tokens,
+    lemmas,
+    keywords,
+    entities
+  };
+}
+
 // src/utils/rag.ts
 var MAX_TEXT_DOC_BYTES = 1 * 1024 * 1024;
 var MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -74,6 +210,24 @@ function getFileExtension(fileName) {
 function stripHtmlTags(raw) {
   return raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/\s+\n/g, "\n");
 }
+function splitLongSentence(sentence, maxLen, overlap) {
+  const pieces = [];
+  let start = 0;
+  while (start < sentence.length) {
+    let end = Math.min(start + maxLen, sentence.length);
+    if (end < sentence.length) {
+      const spaceIdx = sentence.lastIndexOf(" ", end);
+      if (spaceIdx > start + Math.floor(maxLen * 0.5)) {
+        end = spaceIdx + 1;
+      }
+    }
+    const slice = sentence.slice(start, end).trim();
+    if (slice) pieces.push(slice);
+    if (end >= sentence.length) break;
+    start = Math.max(end - overlap, start + 1);
+  }
+  return pieces;
+}
 function chunkDocumentText(docId, docName, rawText, chunkSize = 700, overlap = 120) {
   const safeName = sanitizeFileName(docName);
   const ext = getFileExtension(safeName);
@@ -82,44 +236,64 @@ function chunkDocumentText(docId, docName, rawText, chunkSize = 700, overlap = 1
   if (!sanitized) return [];
   const safeChunkSize = Math.max(200, chunkSize);
   const safeOverlap = Math.min(Math.max(0, overlap), Math.floor(safeChunkSize / 2));
-  const chunks = [];
-  let start = 0;
-  let index = 1;
-  while (start < sanitized.length && chunks.length < MAX_CHUNKS_PER_DOC) {
-    let end = Math.min(start + safeChunkSize, sanitized.length);
-    if (end < sanitized.length) {
-      const windowStart = Math.max(start + Math.floor(safeChunkSize * 0.55), start);
-      const segment = sanitized.slice(windowStart, end);
-      const paragraphBreak = segment.lastIndexOf("\n\n");
-      const sentenceBreak = Math.max(
-        segment.lastIndexOf(". "),
-        segment.lastIndexOf("? "),
-        segment.lastIndexOf("! "),
-        segment.lastIndexOf("\n")
-      );
-      const spaceBreak = segment.lastIndexOf(" ");
-      if (paragraphBreak !== -1) {
-        end = windowStart + paragraphBreak + 2;
-      } else if (sentenceBreak !== -1) {
-        end = windowStart + sentenceBreak + 1;
-      } else if (spaceBreak !== -1) {
-        end = windowStart + spaceBreak + 1;
+  const paragraphs = sanitized.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const units = [];
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+    const sentences = segmentSentencesNlp(paragraphs[pIdx]);
+    for (const sentence of sentences) {
+      if (sentence.length <= safeChunkSize) {
+        units.push(sentence);
+      } else {
+        units.push(...splitLongSentence(sentence, safeChunkSize, safeOverlap));
       }
     }
-    const chunkText = sanitized.slice(start, end).trim();
-    if (chunkText) {
-      chunks.push({
-        id: `${docId}_c${index}`,
-        docId,
-        docName: safeName,
-        index,
-        text: chunkText
-      });
-      index += 1;
+  }
+  const chunks = [];
+  let currentUnits = [];
+  let currentLen = 0;
+  let index = 1;
+  const pushChunk = (text) => {
+    const cleanChunk = text.trim();
+    if (!cleanChunk || chunks.length >= MAX_CHUNKS_PER_DOC) return;
+    const nlpMeta = preprocessTextWithNlp(cleanChunk);
+    chunks.push({
+      id: `${docId}_c${index}`,
+      docId,
+      docName: safeName,
+      index,
+      text: cleanChunk,
+      keywords: nlpMeta.keywords,
+      entities: nlpMeta.entities
+    });
+    index += 1;
+  };
+  for (const unit of units) {
+    const additionLen = currentUnits.length === 0 ? unit.length : unit.length + 1;
+    if (currentUnits.length > 0 && currentLen + additionLen > safeChunkSize) {
+      pushChunk(currentUnits.join(" "));
+      if (chunks.length >= MAX_CHUNKS_PER_DOC) break;
+      const overlapUnits = [];
+      let overlapLen = 0;
+      for (let i = currentUnits.length - 1; i >= 0; i -= 1) {
+        const candidate = currentUnits[i];
+        const nextLen = overlapLen === 0 ? candidate.length : overlapLen + 1 + candidate.length;
+        if (nextLen > safeOverlap && overlapUnits.length > 0) break;
+        if (nextLen <= safeChunkSize - unit.length - 1) {
+          overlapUnits.unshift(candidate);
+          overlapLen = nextLen;
+        } else {
+          break;
+        }
+      }
+      currentUnits = [...overlapUnits, unit];
+      currentLen = currentUnits.join(" ").length;
+    } else {
+      currentUnits.push(unit);
+      currentLen = currentUnits.join(" ").length;
     }
-    if (end >= sanitized.length) break;
-    const nextStart = Math.max(end - safeOverlap, start + 1);
-    start = nextStart;
+  }
+  if (currentUnits.length > 0 && chunks.length < MAX_CHUNKS_PER_DOC) {
+    pushChunk(currentUnits.join(" "));
   }
   return chunks;
 }
@@ -176,6 +350,7 @@ async function handleParseDocument(rawBody, clientIp = "anonymous") {
     const cleanName = sanitizeFileName(rawName);
     const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const cleanText = sanitizeDocumentText(result.value ?? "");
+    const nlpSummary = preprocessTextWithNlp(cleanText);
     const chunks = chunkDocumentText(docId, cleanName, cleanText);
     if (chunks.length === 0) {
       return {
@@ -189,7 +364,12 @@ async function handleParseDocument(rawBody, clientIp = "anonymous") {
         docId,
         docName: cleanName,
         textLength: cleanText.length,
-        chunks
+        chunks,
+        nlpStats: {
+          sentenceCount: nlpSummary.sentences.length,
+          topKeywords: nlpSummary.keywords.slice(0, 8),
+          entityCount: nlpSummary.entities.length
+        }
       }
     };
   } catch {

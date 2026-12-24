@@ -5,6 +5,7 @@ import {
   sanitizeDocumentText,
   validateAndSanitizePrompt,
 } from '../utils/security';
+import { preprocessTextWithNlp } from '../utils/nlpPreprocessing';
 import {
   ALLOWED_IMAGE_MIMES,
   MAX_IMAGE_BYTES,
@@ -453,9 +454,16 @@ export async function handleFaqChat(
       ? `Attached Knowledge Files: ${safeAttachments.map((a) => `${a.name} (${a.kind.toUpperCase()})`).join(', ')}`
       : '';
 
+  const queryNlp = hasRagContext ? preprocessTextWithNlp(validation.sanitizedText) : null;
+  const nlpKeywordsNote =
+    queryNlp && queryNlp.keywords.length > 0
+      ? `NLP Focus Terms: ${queryNlp.keywords.slice(0, 8).join(', ')}`
+      : '';
+
   const currentUserPromptText = [
     ragPromptPrefix,
     attachmentReminder,
+    nlpKeywordsNote,
     `User FAQ Question: ${validation.sanitizedText}`,
   ]
     .filter(Boolean)

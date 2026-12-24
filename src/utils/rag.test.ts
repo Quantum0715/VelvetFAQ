@@ -62,7 +62,14 @@ test('retrieves top relevant chunks for specific FAQ query and falls back for br
   const refundResults = retrieveRelevantChunks('What is the refund window for annual subscriptions?', items, 2);
   assert.equal(refundResults.length >= 1, true);
   assert.equal(refundResults[0].text.toLowerCase().includes('14 calendar days'), true);
+  assert.ok((refundResults[0].keywords?.length ?? 0) > 0);
+
+  // Lemmatized matching: query uses "refunding" / "clusters" / "receiving" while text has "refunded" / "receive"
+  const inflectedResults = retrieveRelevantChunks('How is receiving credentials working?', items, 1);
+  assert.equal(inflectedResults.length, 1);
+  assert.equal(inflectedResults[0].text.toLowerCase().includes('sso credentials'), true);
 
   const broadResults = retrieveRelevantChunks('Summarize everything', items, 2);
   assert.equal(broadResults.length, 2);
 });
+

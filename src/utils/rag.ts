@@ -1,4 +1,9 @@
 import { sanitizeDocumentText } from './security';
+import {
+  preprocessTextWithNlp,
+  segmentSentencesNlp,
+  type NlpEntity,
+} from './nlpPreprocessing';
 
 export type RagItemKind = 'text' | 'pdf' | 'image';
 export type UploadClassification = 'image' | 'pdf' | 'docx' | 'text' | 'unsupported';
@@ -9,6 +14,8 @@ export interface RagChunk {
   docName: string;
   index: number;
   text: string;
+  keywords?: string[];
+  entities?: NlpEntity[];
 }
 
 export interface RagKnowledgeItem {
@@ -60,82 +67,6 @@ export const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_DOCX_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_SESSION_KNOWLEDGE_ITEMS = 6;
 export const MAX_CHUNKS_PER_DOC = 80;
-
-const STOP_WORDS = new Set([
-  'the',
-  'is',
-  'are',
-  'was',
-  'were',
-  'be',
-  'been',
-  'being',
-  'have',
-  'has',
-  'had',
-  'do',
-  'does',
-  'did',
-  'a',
-  'an',
-  'and',
-  'or',
-  'but',
-  'in',
-  'on',
-  'at',
-  'to',
-  'for',
-  'of',
-  'with',
-  'by',
-  'from',
-  'about',
-  'as',
-  'into',
-  'like',
-  'through',
-  'after',
-  'over',
-  'between',
-  'out',
-  'this',
-  'that',
-  'these',
-  'those',
-  'what',
-  'which',
-  'who',
-  'whom',
-  'where',
-  'when',
-  'why',
-  'how',
-  'can',
-  'could',
-  'should',
-  'would',
-  'will',
-  'just',
-  'me',
-  'my',
-  'your',
-  'our',
-  'their',
-  'it',
-  'its',
-  'kya',
-  'hai',
-  'hain',
-  'ka',
-  'ki',
-  'ke',
-  'ko',
-  'se',
-  'mein',
-  'batao',
-  'baare',
-]);
 
 export function sanitizeFileName(rawName: string): string {
   const base = rawName.split(/[\\/]/).pop() ?? 'document';
@@ -201,6 +132,25 @@ export function stripHtmlTags(raw: string): string {
     .replace(/\s+\n/g, '\n');
 }
 
+function splitLongSentence(sentence: string, maxLen: number, overlap: number): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  while (start < sentence.length) {
+    let end = Math.min(start + maxLen, sentence.length);
+    if (end < sentence.length) {
+      const spaceIdx = sentence.lastIndexOf(' ', end);
+      if (spaceIdx > start + Math.floor(maxLen * 0.5)) {
+        end = spaceIdx + 1;
+      }
+    }
+    const slice = sentence.slice(start, end).trim();
+    if (slice) pieces.push(slice);
+    if (end >= sentence.length) break;
+    start = Math.max(end - overlap, start + 1);
+  }
+  return pieces;
+}
+
 export function chunkDocumentText(
   docId: string,
   docName: string,
@@ -222,58 +172,84 @@ export function chunkDocumentText(
   const safeChunkSize = Math.max(200, chunkSize);
   const safeOverlap = Math.min(Math.max(0, overlap), Math.floor(safeChunkSize / 2));
 
-  const chunks: RagChunk[] = [];
-  let start = 0;
-  let index = 1;
+  // Build NLP-segmented units per paragraph so chunks respect real sentence boundaries
+  const paragraphs = sanitized
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
 
-  while (start < sanitized.length && chunks.length < MAX_CHUNKS_PER_DOC) {
-    let end = Math.min(start + safeChunkSize, sanitized.length);
-
-    if (end < sanitized.length) {
-      // Prefer breaking on paragraph, sentence, or whitespace boundary
-      const windowStart = Math.max(start + Math.floor(safeChunkSize * 0.55), start);
-      const segment = sanitized.slice(windowStart, end);
-      const paragraphBreak = segment.lastIndexOf('\n\n');
-      const sentenceBreak = Math.max(
-        segment.lastIndexOf('. '),
-        segment.lastIndexOf('? '),
-        segment.lastIndexOf('! '),
-        segment.lastIndexOf('\n'),
-      );
-      const spaceBreak = segment.lastIndexOf(' ');
-
-      if (paragraphBreak !== -1) {
-        end = windowStart + paragraphBreak + 2;
-      } else if (sentenceBreak !== -1) {
-        end = windowStart + sentenceBreak + 1;
-      } else if (spaceBreak !== -1) {
-        end = windowStart + spaceBreak + 1;
+  const units: string[] = [];
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+    const sentences = segmentSentencesNlp(paragraphs[pIdx]);
+    for (const sentence of sentences) {
+      if (sentence.length <= safeChunkSize) {
+        units.push(sentence);
+      } else {
+        units.push(...splitLongSentence(sentence, safeChunkSize, safeOverlap));
       }
     }
+  }
 
-    const chunkText = sanitized.slice(start, end).trim();
-    if (chunkText) {
-      chunks.push({
-        id: `${docId}_c${index}`,
-        docId,
-        docName: safeName,
-        index,
-        text: chunkText,
-      });
-      index += 1;
+  const chunks: RagChunk[] = [];
+  let currentUnits: string[] = [];
+  let currentLen = 0;
+  let index = 1;
+
+  const pushChunk = (text: string) => {
+    const cleanChunk = text.trim();
+    if (!cleanChunk || chunks.length >= MAX_CHUNKS_PER_DOC) return;
+    const nlpMeta = preprocessTextWithNlp(cleanChunk);
+    chunks.push({
+      id: `${docId}_c${index}`,
+      docId,
+      docName: safeName,
+      index,
+      text: cleanChunk,
+      keywords: nlpMeta.keywords,
+      entities: nlpMeta.entities,
+    });
+    index += 1;
+  };
+
+  for (const unit of units) {
+    const additionLen = currentUnits.length === 0 ? unit.length : unit.length + 1;
+
+    if (currentUnits.length > 0 && currentLen + additionLen > safeChunkSize) {
+      pushChunk(currentUnits.join(' '));
+      if (chunks.length >= MAX_CHUNKS_PER_DOC) break;
+
+      // Retain trailing whole-sentence overlap up to safeOverlap characters
+      const overlapUnits: string[] = [];
+      let overlapLen = 0;
+      for (let i = currentUnits.length - 1; i >= 0; i -= 1) {
+        const candidate = currentUnits[i];
+        const nextLen = overlapLen === 0 ? candidate.length : overlapLen + 1 + candidate.length;
+        if (nextLen > safeOverlap && overlapUnits.length > 0) break;
+        if (nextLen <= safeChunkSize - unit.length - 1) {
+          overlapUnits.unshift(candidate);
+          overlapLen = nextLen;
+        } else {
+          break;
+        }
+      }
+
+      currentUnits = [...overlapUnits, unit];
+      currentLen = currentUnits.join(' ').length;
+    } else {
+      currentUnits.push(unit);
+      currentLen = currentUnits.join(' ').length;
     }
+  }
 
-    if (end >= sanitized.length) break;
-    const nextStart = Math.max(end - safeOverlap, start + 1);
-    start = nextStart;
+  if (currentUnits.length > 0 && chunks.length < MAX_CHUNKS_PER_DOC) {
+    pushChunk(currentUnits.join(' '));
   }
 
   return chunks;
 }
 
 export function tokenizeForSearch(text: string): string[] {
-  const matches = text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
-  return matches.filter((token) => !STOP_WORDS.has(token));
+  return preprocessTextWithNlp(text).lemmas;
 }
 
 export function retrieveRelevantChunks(
@@ -284,14 +260,17 @@ export function retrieveRelevantChunks(
   const allChunks = items.flatMap((item) => item.chunks ?? []);
   if (allChunks.length === 0) return [];
 
-  const queryTokens = tokenizeForSearch(query);
+  const queryNlp = preprocessTextWithNlp(query);
+  const queryTokens = queryNlp.lemmas;
+  const queryKeywordSet = new Set(queryNlp.keywords);
+  const queryEntitySet = new Set(queryNlp.entities.map((e) => e.value.toLowerCase()));
   const normalizedQuery = query.trim().toLowerCase();
 
   if (queryTokens.length === 0) {
     return allChunks.slice(0, topK);
   }
 
-  // Document frequency across chunks for IDF weighting
+  // Document frequency across chunks using NLP-lemmatized tokens for IDF weighting
   const docFreq = new Map<string, number>();
   const chunkTokensList = allChunks.map((chunk) => {
     const tokens = tokenizeForSearch(`${chunk.docName} ${chunk.text}`);
@@ -317,14 +296,31 @@ export function retrieveRelevantChunks(
       if (count > 0) {
         const df = docFreq.get(qToken) ?? 1;
         const idf = Math.log(1 + (totalDocs - df + 0.5) / (df + 0.5));
-        score += (count / Math.sqrt(Math.max(tokens.length, 1))) * (1 + idf);
+        const posBoost = queryKeywordSet.has(qToken) ? 1.25 : 1;
+        score += (count / Math.sqrt(Math.max(tokens.length, 1))) * (1 + idf) * posBoost;
       }
-      // Partial prefix boost for stemmed/plural variations (e.g. policy/policies)
+      // Partial prefix boost for compound or domain terms
       if (qToken.length >= 4) {
         for (const [docToken, docCount] of tf.entries()) {
           if (docToken !== qToken && (docToken.startsWith(qToken) || qToken.startsWith(docToken))) {
             score += 0.35 * Math.min(docCount, 3);
           }
+        }
+      }
+    }
+
+    // Boost matching NLP-extracted keywords & named entities on the chunk
+    if (chunk.keywords?.length) {
+      for (const kw of chunk.keywords) {
+        if (queryKeywordSet.has(kw)) {
+          score += 0.6;
+        }
+      }
+    }
+    if (chunk.entities?.length && queryEntitySet.size > 0) {
+      for (const ent of chunk.entities) {
+        if (queryEntitySet.has(ent.value.toLowerCase())) {
+          score += 1.5;
         }
       }
     }
@@ -348,7 +344,6 @@ export function retrieveRelevantChunks(
   }
 
   // Fallback for broad summary questions ("summarize", "is file ke baare me batao")
-  // Return up to topK initial chunks distributed across documents
   const fallback: RagChunk[] = [];
   const perDocLimit = Math.max(1, Math.ceil(topK / Math.max(1, items.length)));
   for (const item of items) {
