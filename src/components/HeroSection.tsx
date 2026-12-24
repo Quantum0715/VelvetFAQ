@@ -17,7 +17,7 @@ export default function HeroSection({ theme, onOpenChat }: HeroSectionProps) {
       <div className="mx-auto grid max-w-6xl items-stretch gap-10 px-6 py-16 lg:grid-cols-12 lg:py-24">
         <div className="flex flex-col justify-center lg:col-span-6">
           <p className="mb-4 text-sm font-medium tracking-wide text-[var(--vf-kicker)]">
-            Guarded FAQ Intelligence · Built-in Gemini Engine · Local History
+            Guarded FAQ Intelligence · OpenRouter AI Gateway · Local History
           </p>
 
           <h1 className="font-display text-4xl font-semibold leading-[1.12] tracking-tight text-[var(--vf-text)] text-balance sm:text-5xl lg:text-[3.5rem]">
@@ -61,7 +61,7 @@ export default function HeroSection({ theme, onOpenChat }: HeroSectionProps) {
                   Zero-PII Architecture
                 </p>
                 <p className="truncate text-xs text-[var(--vf-text-muted)]">
-                  Server-isolated Gemini key · Client-only history
+                  Server-isolated OpenRouter key · Client-only history
                 </p>
               </div>
               <span className="shrink-0 font-mono text-xs font-medium text-[var(--vf-kicker)]">

@@ -1,6 +1,3 @@
-// src/server/chatCore.ts
-import { GoogleGenAI } from "@google/genai";
-
 // src/utils/messageFormatting.ts
 var LATEX_SYMBOL_MAP = [
   [/\\(?:left|right)\s*([()[\]{}|.])/g, "$1"],
@@ -466,7 +463,6 @@ function normalizeImageMime(mimeType, fileName) {
 }
 
 // src/server/healthCore.ts
-var MODEL_ID = "gemini-helium";
 var DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash";
 var FALLBACK_OPENROUTER_FREE_MODEL = "openrouter/free";
 
@@ -492,20 +488,6 @@ function isCleanBase64(value) {
 }
 
 // src/server/chatCore.ts
-var cachedApiKey;
-var cachedAiClient = null;
-function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  if (!cachedAiClient || cachedApiKey !== apiKey) {
-    cachedApiKey = apiKey;
-    cachedAiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-    });
-  }
-  return cachedAiClient;
-}
 function extractOpenRouterText(data) {
   if (!data || typeof data !== "object") return "";
   const choices = data.choices;
@@ -561,7 +543,7 @@ async function callOpenRouterModel(params) {
         model: model2,
         messages
       }),
-      signal: AbortSignal.timeout(18e3)
+      signal: AbortSignal.timeout(22e3)
     });
     const rawText = await response.text();
     let parsed = null;
@@ -686,13 +668,12 @@ async function handleFaqChat(rawBody, clientIp = "anonymous") {
       }
     };
   }
-  const ai = getAiClient();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!ai && !openRouterKey) {
+  if (!openRouterKey) {
     return {
       status: 503,
       body: {
-        error: "No AI API key is configured on the server yet. Add GEMINI_API_KEY or OPENROUTER_API_KEY in Vercel (Project Settings > Environment Variables) or AI Studio Secrets, then redeploy."
+        error: "OPENROUTER_API_KEY is not configured on the server yet. Add OPENROUTER_API_KEY in Vercel (Project Settings > Environment Variables) or .env, then redeploy."
       }
     };
   }
@@ -802,139 +783,23 @@ ${c.text}`),
   ].filter(Boolean).join("\n\n");
   const effectivePromptText = hasRagContext ? currentUserPromptText : validation.sanitizedText;
   const systemInstruction = buildFaqSystemInstruction(hasRagContext);
-  let geminiFailure = null;
-  if (ai) {
-    const currentTurnBlocks = [];
-    for (const att of safeAttachments) {
-      if (att.kind === "image") {
-        currentTurnBlocks.push({
-          type: "image",
-          mime_type: att.mimeType,
-          data: att.data
-        });
-      } else {
-        currentTurnBlocks.push({
-          type: "document",
-          mime_type: "application/pdf",
-          data: att.data
-        });
+  const openRouterRes = await callOpenRouterWithAutoRetry({
+    apiKey: openRouterKey,
+    systemInstruction,
+    history: safeHistory,
+    promptText: effectivePromptText,
+    attachments: safeAttachments
+  });
+  if (openRouterRes.status === 200) {
+    return {
+      status: 200,
+      body: {
+        ...openRouterRes.body,
+        sourcesUsed
       }
-    }
-    currentTurnBlocks.push({
-      type: "text",
-      text: effectivePromptText
-    });
-    const geminiTimeoutMs = openRouterKey ? 1e4 : 25e3;
-    let timeoutHandle;
-    try {
-      const interactionInput = safeHistory.length === 0 && !hasRagContext ? validation.sanitizedText : [
-        ...safeHistory.map(
-          (item) => item.role === "user" ? {
-            type: "user_input",
-            content: [{ type: "text", text: item.content }]
-          } : {
-            type: "model_output",
-            content: [{ type: "text", text: item.content }]
-          }
-        ),
-        {
-          type: "user_input",
-          content: currentTurnBlocks
-        }
-      ];
-      const geminiPromise = ai.interactions.create({
-        model: MODEL_ID,
-        input: interactionInput,
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: "low"
-        },
-        store: false
-      });
-      geminiPromise.catch(() => {
-      });
-      const timeoutPromise = new Promise((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          reject(new Error("Gemini request timed out."));
-        }, geminiTimeoutMs);
-      });
-      const interaction = await Promise.race([geminiPromise, timeoutPromise]);
-      const rawReply = interaction.output_text ?? "";
-      const reply = sanitizeAiResponse(rawReply);
-      if (reply) {
-        return {
-          status: 200,
-          body: {
-            reply,
-            model: MODEL_ID,
-            provider: "gemini",
-            sourcesUsed
-          }
-        };
-      }
-      geminiFailure = {
-        status: 502,
-        body: {
-          error: "The AI assistant returned an empty response. Please try rephrasing your question."
-        }
-      };
-    } catch (err) {
-      const status = typeof err === "object" && err !== null && "status" in err ? Number(err.status) : 500;
-      const message = err instanceof Error ? err.message : "Unable to reach the Gemini AI service.";
-      if (status === 400 || status === 401 || status === 403) {
-        geminiFailure = {
-          status,
-          body: {
-            error: "Unable to authenticate with Gemini API. Please check GEMINI_API_KEY in Vercel Environment Variables or AI Studio Secrets."
-          }
-        };
-      } else if (status === 429) {
-        geminiFailure = {
-          status: 429,
-          body: {
-            error: "Gemini API rate quota reached. Please wait a moment and try again."
-          }
-        };
-      } else {
-        geminiFailure = {
-          status: 500,
-          body: {
-            error: `FAQ service error: ${sanitizeAiResponse(message)}`
-          }
-        };
-      }
-    } finally {
-      if (timeoutHandle !== void 0) {
-        clearTimeout(timeoutHandle);
-      }
-    }
+    };
   }
-  if (openRouterKey) {
-    const openRouterRes = await callOpenRouterWithAutoRetry({
-      apiKey: openRouterKey,
-      systemInstruction,
-      history: safeHistory,
-      promptText: effectivePromptText,
-      attachments: safeAttachments
-    });
-    if (openRouterRes.status === 200) {
-      return {
-        status: 200,
-        body: {
-          ...openRouterRes.body,
-          sourcesUsed,
-          fallbackFromGemini: Boolean(geminiFailure)
-        }
-      };
-    }
-    return openRouterRes;
-  }
-  return geminiFailure ?? {
-    status: 503,
-    body: {
-      error: "No AI provider succeeded. Configure a valid GEMINI_API_KEY or OPENROUTER_API_KEY."
-    }
-  };
+  return openRouterRes;
 }
 
 // src/server/vercel/nodeAdapter.ts

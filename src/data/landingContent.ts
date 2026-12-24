@@ -53,14 +53,14 @@ export const SAMPLE_STUDIO_FAQS: SampleFaqItem[] = [
     category: 'Security',
     question: 'How are prompt injections and malicious inputs blocked?',
     answer:
-      'Every message passes through a two-stage security firewall on both the client and server. It blocks instruction-override attempts, script or SQL payloads, and accidental secret keys before any request reaches the Gemini model.',
+      'Every message passes through a two-stage security firewall on both the client and server. It blocks instruction-override attempts, script or SQL payloads, and accidental secret keys before any request reaches the AI gateway.',
   },
   {
     id: 'faq-model',
-    category: 'AI Model',
-    question: 'Which Gemini AI model powers the FAQ responses?',
+    category: 'AI Gateway',
+    question: 'How does VelvetFAQ connect to the AI inference layer securely?',
     answer:
-      'VelvetFAQ uses Google Gemini Helium via the server-side @google/genai Interactions API. The API key stays isolated inside server environment variables and is never exposed to the browser.',
+      'VelvetFAQ routes requests strictly through server-side API endpoints powered by OpenRouter. Your OPENROUTER_API_KEY stays isolated inside server environment variables and is never exposed to the browser.',
   },
   {
     id: 'faq-history',
@@ -99,22 +99,22 @@ export const FLOW_STEPS: FlowStep[] = [
     stepNumber: '03',
     title: 'System Prompt Framing',
     shortLabel: 'Policy Boundary',
-    summary: 'Locks Gemini into a strict, helpful FAQ Assistant persona.',
+    summary: 'Locks the assistant into a strict, helpful FAQ Assistant persona.',
     mechanism:
-      'The Express backend prepends a non-overridable system_instruction defining scope, calm formatting rules, and strict refusal of internal config disclosure.',
+      'The backend prepends a non-overridable system instruction defining scope, clean formatting rules, and strict refusal of internal config disclosure.',
     securityRole:
       'Separates trusted system instructions from untrusted user input so user text can never redefine assistant rules.',
   },
   {
-    id: 'gemini',
+    id: 'openrouter',
     stepNumber: '04',
-    title: 'Server-Side Gemini AI',
-    shortLabel: 'Gemini Helium',
-    summary: 'Generates fast, structured FAQ answers using the built-in key.',
+    title: 'Server-Side OpenRouter AI',
+    shortLabel: 'OpenRouter API',
+    summary: 'Generates fast, structured FAQ answers using your server-side key.',
     mechanism:
-      'Express calls ai.interactions.create on the server using process.env.GEMINI_API_KEY with store: false and low thinking latency.',
+      'Serverless/Express endpoints call OpenRouter using process.env.OPENROUTER_API_KEY with NLP-grounded RAG context and automatic model fallback.',
     securityRole:
-      'Keeps the Gemini API key completely hidden on the server and disables server-side prompt retention.',
+      'Keeps OPENROUTER_API_KEY completely hidden on the server with zero browser key exposure.',
   },
   {
     id: 'sanitize',
@@ -159,7 +159,7 @@ export const ADVANTAGE_CARDS: AdvantageCardItem[] = [
     id: 'adv-3',
     number: '03',
     title: 'Server-Isolated AI Key',
-    point: 'Built-in Gemini credentials stay locked on the Express backend.',
+    point: 'Server-side OpenRouter credentials stay locked on the backend.',
     detail: 'Browser clients communicate strictly with /api/faq/chat and never touch secrets.',
   },
   {
@@ -167,13 +167,13 @@ export const ADVANTAGE_CARDS: AdvantageCardItem[] = [
     number: '04',
     title: 'Full Sidebar History Control',
     point: 'Search, pin, rename, or delete any past FAQ thread in one click.',
-    detail: 'ChatGPT and Gemini style workspace navigation built for rapid knowledge lookup.',
+    detail: 'Clean conversational sidebar workspace built for rapid knowledge lookup.',
   },
   {
     id: 'adv-5',
     number: '05',
     title: 'Stateless Privacy Mode',
-    point: 'Server-side storage stays disabled on every Gemini interaction.',
+    point: 'Zero server-side chat logging across every AI interaction.',
     detail: 'Your questions are answered in real time without lingering server retention.',
   },
   {
@@ -224,15 +224,15 @@ export const TECH_STACK_NODES: TechStackNode[] = [
     layer: 'API Gateway',
     role: 'Security Firewall & Rate Limiter',
     details:
-      'Hosts /api/faq/chat, enforces 64kb payload limits, applies sliding-window rate limiting, and holds the server-side Gemini key.',
+      'Hosts /api/faq/chat, enforces payload limits, applies sliding-window rate limiting, and isolates your server-side OpenRouter key.',
   },
   {
-    id: 'gemini',
-    name: 'Google Gemini Helium',
+    id: 'openrouter',
+    name: 'OpenRouter AI Gateway',
     layer: 'AI Engine',
-    role: 'Interactions API Q&A Model',
+    role: 'Chat & Multimodal RAG API',
     details:
-      'Powered by gemini-helium via @google/genai ai.interactions.create with system_instruction, low thinking latency, and store: false.',
+      'Powered strictly via OPENROUTER_API_KEY with NLP-preprocessed RAG context, multimodal PDF/image support, and automatic openrouter/free fallback.',
   },
 ];
 
@@ -246,7 +246,7 @@ export const FOOTER_INFO_ITEMS: FooterInfoItem[] = [
       'VelvetFAQ pairs an architectural landing experience with a dedicated, distraction-free FAQ chatbot workspace.',
     bullets: [
       'Instant Sample Studio preview right beneath the hero banner.',
-      'One-click transition into a full ChatGPT/Gemini-style multi-turn studio.',
+      'One-click transition into a clean multi-turn FAQ studio with RAG uploads.',
       'Built around a high-contrast Oxford Navy and Classic Tan visual hierarchy.',
     ],
   },
@@ -269,7 +269,7 @@ export const FOOTER_INFO_ITEMS: FooterInfoItem[] = [
     label: 'Architecture Flow',
     heading: '6-Stage Request Pipeline',
     summary:
-      'Every FAQ prompt moves through validation, security filtering, system framing, server-side Gemini inference, output scrubbing, and local storage.',
+      'Every FAQ prompt moves through validation, security filtering, system framing, server-side OpenRouter inference, output scrubbing, and local storage.',
     bullets: [
       'Client pre-checks keep UI feedback instant without unnecessary server calls.',
       'Server-side validation acts as the authoritative trust boundary.',
@@ -279,14 +279,14 @@ export const FOOTER_INFO_ITEMS: FooterInfoItem[] = [
   {
     id: 'ai-model',
     group: 'Architecture',
-    label: 'Gemini Model Specs',
-    heading: 'AI Model: Google Gemini Helium',
+    label: 'OpenRouter Gateway',
+    heading: 'AI Engine: OpenRouter Server Gateway',
     summary:
-      'VelvetFAQ runs on gemini-helium via the official @google/genai TypeScript SDK Interactions API.',
+      'VelvetFAQ connects exclusively via server-side OpenRouter API calls with OPENROUTER_API_KEY.',
     bullets: [
-      'Selected specifically for crisp, low-latency FAQ reasoning and structured explanations.',
-      'Configured with system_instruction and generation_config.thinking_level set to "low".',
-      'Called strictly from the Express server with store: false for zero server retention.',
+      'Supports configurable OPENROUTER_MODEL with automatic fallback to openrouter/free.',
+      'Handles text, PDF, and image FAQ questions with NLP-preprocessed RAG context.',
+      'Called strictly from the backend server with zero client-side key exposure.',
     ],
   },
   {
@@ -312,7 +312,7 @@ export const FOOTER_INFO_ITEMS: FooterInfoItem[] = [
     bullets: [
       'No user accounts, email addresses, or tracking cookies are required or stored.',
       'Automatic pattern checks stop API keys, passwords, cards, or ID numbers from being sent.',
-      'GEMINI_API_KEY remains exclusively in server-side environment memory.',
+      'OPENROUTER_API_KEY remains exclusively in server-side environment memory.',
     ],
   },
   {

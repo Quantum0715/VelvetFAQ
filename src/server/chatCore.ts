@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import {
   buildFaqSystemInstruction,
   sanitizeAiResponse,
@@ -17,25 +16,8 @@ import {
 import {
   DEFAULT_OPENROUTER_MODEL,
   FALLBACK_OPENROUTER_FREE_MODEL,
-  MODEL_ID,
 } from './healthCore';
 import { isCleanBase64, isRateLimited, type ServiceResult } from './sharedHelpers';
-
-let cachedApiKey: string | undefined;
-let cachedAiClient: GoogleGenAI | null = null;
-
-function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  if (!cachedAiClient || cachedApiKey !== apiKey) {
-    cachedApiKey = apiKey;
-    cachedAiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-  }
-  return cachedAiClient;
-}
 
 interface IncomingHistoryItem {
   role: 'user' | 'assistant';
@@ -135,7 +117,7 @@ async function callOpenRouterModel(params: {
         model,
         messages,
       }),
-      signal: AbortSignal.timeout(18_000),
+      signal: AbortSignal.timeout(22_000),
     });
 
     const rawText = await response.text();
@@ -304,15 +286,14 @@ export async function handleFaqChat(
     };
   }
 
-  const ai = getAiClient();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
 
-  if (!ai && !openRouterKey) {
+  if (!openRouterKey) {
     return {
       status: 503,
       body: {
         error:
-          'No AI API key is configured on the server yet. Add GEMINI_API_KEY or OPENROUTER_API_KEY in Vercel (Project Settings > Environment Variables) or AI Studio Secrets, then redeploy.',
+          'OPENROUTER_API_KEY is not configured on the server yet. Add OPENROUTER_API_KEY in Vercel (Project Settings > Environment Variables) or .env, then redeploy.',
       },
     };
   }
@@ -472,171 +453,23 @@ export async function handleFaqChat(
   const effectivePromptText = hasRagContext ? currentUserPromptText : validation.sanitizedText;
   const systemInstruction = buildFaqSystemInstruction(hasRagContext);
 
-  // 1. Primary path: Google Gemini API (gemini-helium)
-  let geminiFailure: ServiceResult | null = null;
+  const openRouterRes = await callOpenRouterWithAutoRetry({
+    apiKey: openRouterKey,
+    systemInstruction,
+    history: safeHistory,
+    promptText: effectivePromptText,
+    attachments: safeAttachments,
+  });
 
-  if (ai) {
-    type MultimodalBlock =
-      | { type: 'text'; text: string }
-      | { type: 'image'; mime_type: string; data: string }
-      | { type: 'document'; mime_type: string; data: string };
-
-    const currentTurnBlocks: MultimodalBlock[] = [];
-    for (const att of safeAttachments) {
-      if (att.kind === 'image') {
-        currentTurnBlocks.push({
-          type: 'image',
-          mime_type: att.mimeType,
-          data: att.data,
-        });
-      } else {
-        currentTurnBlocks.push({
-          type: 'document',
-          mime_type: 'application/pdf',
-          data: att.data,
-        });
-      }
-    }
-    currentTurnBlocks.push({
-      type: 'text',
-      text: effectivePromptText,
-    });
-
-    const geminiTimeoutMs = openRouterKey ? 10_000 : 25_000;
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-
-    try {
-      const interactionInput =
-        safeHistory.length === 0 && !hasRagContext
-          ? validation.sanitizedText
-          : [
-              ...safeHistory.map((item) =>
-                item.role === 'user'
-                  ? {
-                      type: 'user_input' as const,
-                      content: [{ type: 'text' as const, text: item.content }],
-                    }
-                  : {
-                      type: 'model_output' as const,
-                      content: [{ type: 'text' as const, text: item.content }],
-                    },
-              ),
-              {
-                type: 'user_input' as const,
-                content: currentTurnBlocks,
-              },
-            ];
-
-      const geminiPromise = ai.interactions.create({
-        model: MODEL_ID,
-        input: interactionInput as Parameters<typeof ai.interactions.create>[0]['input'],
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        store: false,
-      });
-      geminiPromise.catch(() => {});
-
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          reject(new Error('Gemini request timed out.'));
-        }, geminiTimeoutMs);
-      });
-
-      const interaction = await Promise.race([geminiPromise, timeoutPromise]);
-
-      const rawReply = interaction.output_text ?? '';
-      const reply = sanitizeAiResponse(rawReply);
-
-      if (reply) {
-        return {
-          status: 200,
-          body: {
-            reply,
-            model: MODEL_ID,
-            provider: 'gemini',
-            sourcesUsed,
-          },
-        };
-      }
-
-      geminiFailure = {
-        status: 502,
-        body: {
-          error:
-            'The AI assistant returned an empty response. Please try rephrasing your question.',
-        },
-      };
-    } catch (err: unknown) {
-      const status =
-        typeof err === 'object' && err !== null && 'status' in err
-          ? Number((err as { status: unknown }).status)
-          : 500;
-      const message =
-        err instanceof Error ? err.message : 'Unable to reach the Gemini AI service.';
-
-      if (status === 400 || status === 401 || status === 403) {
-        geminiFailure = {
-          status,
-          body: {
-            error:
-              'Unable to authenticate with Gemini API. Please check GEMINI_API_KEY in Vercel Environment Variables or AI Studio Secrets.',
-          },
-        };
-      } else if (status === 429) {
-        geminiFailure = {
-          status: 429,
-          body: {
-            error: 'Gemini API rate quota reached. Please wait a moment and try again.',
-          },
-        };
-      } else {
-        geminiFailure = {
-          status: 500,
-          body: {
-            error: `FAQ service error: ${sanitizeAiResponse(message)}`,
-          },
-        };
-      }
-    } finally {
-      if (timeoutHandle !== undefined) {
-        clearTimeout(timeoutHandle);
-      }
-    }
-  }
-
-  // 2. Automatic fallback: OpenRouter API whenever Gemini fails OR Gemini key is absent
-  if (openRouterKey) {
-    const openRouterRes = await callOpenRouterWithAutoRetry({
-      apiKey: openRouterKey,
-      systemInstruction,
-      history: safeHistory,
-      promptText: effectivePromptText,
-      attachments: safeAttachments,
-    });
-
-    if (openRouterRes.status === 200) {
-      return {
-        status: 200,
-        body: {
-          ...openRouterRes.body,
-          sourcesUsed,
-          fallbackFromGemini: Boolean(geminiFailure),
-        },
-      };
-    }
-
-    return openRouterRes;
-  }
-
-  return (
-    geminiFailure ?? {
-      status: 503,
+  if (openRouterRes.status === 200) {
+    return {
+      status: 200,
       body: {
-        error:
-          'No AI provider succeeded. Configure a valid GEMINI_API_KEY or OPENROUTER_API_KEY.',
+        ...openRouterRes.body,
+        sourcesUsed,
       },
-    }
-  );
+    };
+  }
+
+  return openRouterRes;
 }

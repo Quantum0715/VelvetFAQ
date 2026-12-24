@@ -1352,7 +1352,7 @@ export default function ChatStudio({
                   {inspectedItem.kind === 'text'
                     ? `${inspectedItem.chunks.length} sanitized chunks indexed`
                     : inspectedItem.kind === 'pdf'
-                      ? 'Multimodal PDF document ready for Gemini RAG'
+                      ? 'Multimodal PDF document ready for RAG Q&A'
                       : 'Image attached for visual FAQ Q&A'}
                 </p>
               </div>

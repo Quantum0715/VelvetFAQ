@@ -1,16 +1,14 @@
-export const MODEL_ID = 'gemini-helium';
 export const DEFAULT_OPENROUTER_MODEL = 'google/gemini-2.5-flash';
 export const FALLBACK_OPENROUTER_FREE_MODEL = 'openrouter/free';
 
 export function getHealthPayload() {
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const activeModel = process.env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL;
   return {
     ok: true,
-    model: MODEL_ID,
-    configured: hasGemini || hasOpenRouter,
+    model: activeModel,
+    configured: hasOpenRouter,
     providers: {
-      gemini: hasGemini,
       openrouter: hasOpenRouter,
     },
   };

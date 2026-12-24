@@ -88,13 +88,14 @@ function TechLogo({ id }: { id: TechStackNode['id'] }) {
           </text>
         </svg>
       );
+    case 'openrouter':
     case 'gemini':
     default:
       return (
         <svg viewBox="0 0 36 36" className="h-9 w-9 shrink-0" fill="none" aria-hidden="true">
           <defs>
             <linearGradient
-              id="geminiStarGrad"
+              id="openRouterGrad"
               x1="4"
               y1="4"
               x2="32"
@@ -108,7 +109,7 @@ function TechLogo({ id }: { id: TechStackNode['id'] }) {
           </defs>
           <path
             d="M18 3C18 11.28 24.72 18 33 18C24.72 18 18 24.72 18 33C18 24.72 11.28 18 3 18C11.28 18 18 11.28 18 3Z"
-            fill="url(#geminiStarGrad)"
+            fill="url(#openRouterGrad)"
           />
         </svg>
       );
@@ -116,7 +117,7 @@ function TechLogo({ id }: { id: TechStackNode['id'] }) {
 }
 
 export default function TechStackSection() {
-  const [selectedId, setSelectedId] = useState<string>('gemini');
+  const [selectedId, setSelectedId] = useState<string>('openrouter');
   const activeNode = TECH_STACK_NODES.find((n) => n.id === selectedId) ?? TECH_STACK_NODES[5];
 
   const frontendNodes = TECH_STACK_NODES.filter((n) => n.layer === 'Frontend');
@@ -138,7 +139,7 @@ export default function TechStackSection() {
           </h2>
           <p className="mt-3 text-base leading-relaxed text-[var(--vf-text-muted)]">
             Every layer of VelvetFAQ is engineered for strict separation between the browser UI,
-            security gateway, and the Google Gemini inference engine.
+            security gateway, and server-side OpenRouter inference.
           </p>
         </div>
 
@@ -284,15 +285,13 @@ export default function TechStackSection() {
           </div>
 
           <div className="rounded-xl border border-[var(--vf-border)] bg-[var(--vf-surface)] p-5 lg:col-span-5">
-            <p className="text-xs font-semibold text-[var(--vf-kicker)]">AI Model Specification</p>
+            <p className="text-xs font-semibold text-[var(--vf-kicker)]">AI Gateway Specification</p>
             <p className="mt-1.5 text-base font-semibold text-[var(--vf-text)]">
-              Google Gemini Helium (<span className="font-mono text-sm">gemini-helium</span>)
+              OpenRouter API (<span className="font-mono text-sm">OPENROUTER_API_KEY</span>)
             </p>
             <p className="mt-2 text-xs leading-relaxed text-[var(--vf-text-muted)]">
-              Invoked server-side via <span className="font-mono">@google/genai</span> Interactions
-              API with a non-overridable FAQ system prompt, low-latency reasoning, and{' '}
-              <span className="font-mono">store: false</span> so user inputs are never retained on
-              the server.
+              Invoked strictly server-side with a non-overridable FAQ system prompt, NLP-grounded
+              RAG context, multimodal PDF/image support, and automatic free-tier fallback routing.
             </p>
           </div>
         </div>

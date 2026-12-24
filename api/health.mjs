@@ -1,14 +1,13 @@
 // src/server/healthCore.ts
-var MODEL_ID = "gemini-helium";
+var DEFAULT_OPENROUTER_MODEL = "google/gemini-2.5-flash";
 function getHealthPayload() {
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const activeModel = process.env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL;
   return {
     ok: true,
-    model: MODEL_ID,
-    configured: hasGemini || hasOpenRouter,
+    model: activeModel,
+    configured: hasOpenRouter,
     providers: {
-      gemini: hasGemini,
       openrouter: hasOpenRouter
     }
   };
