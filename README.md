@@ -53,35 +53,32 @@ Built with an architectural **Oxford Navy (`#002147`)** and **Classic Tan (`#D2B
 
 ## Workflow
 
-Every prompt and document in VelvetFAQ moves through a structured **6-stage request and response pipeline**:
+VelvetFAQ processes every question and uploaded document through a **defense-in-depth 6-stage pipeline** designed for zero key exposure, clean RAG grounding, and automatic free-model reliability.
 
-```text
-[1. User Input / File Upload]
-         │
-         ▼
-[2. Dual Prompt Security Firewall] ──► Blocks injections, XSS/SQL & leaked secrets
-         │
-         ▼
-[3. NLP Preprocessing & RAG Index] ──► wink-nlp lemmatization, keywords & chunking
-         │
-         ▼
-[4. Server-Side OpenRouter Gateway] ─► Free-only models + automatic busy failover
-         │
-         ▼
-[5. Output Sanitization & Formatter] ► Redacts sensitive patterns + clean formulas
-         │
-         ▼
-[6. Browser-Local History Sync] ─────► Saved only in user localStorage sidebar
+### End-to-End System Architecture
+
+```mermaid
+flowchart TD
+    A["1. User Input & File Upload<br/>(Text, PDF, DOCX, Markdown, Image)"] --> B{"2. Client & Server<br/>Security Firewall"}
+    B -- "Blocked: Injection / PII / Key" --> B1["Safe Guardrail Alert<br/>(Request Rejected Early)"]
+    B -- "Clean Payload" --> C["3. NLP & RAG Pipeline<br/>(wink-nlp Lemmatization + Chunk Ranking)"]
+    C --> D["4. Server API Gateway (/api/faq/chat)<br/>System Guard Framing + Rate Limiter"]
+    D --> E{"5. OpenRouter Free-Model<br/>Auto-Failover Engine"}
+    E -- "Busy (429) / Error / Timeout" --> E
+    E -- "Valid Free Response" --> F["6. Output Sanitizer & Formatter<br/>(Scrub Paths + Clean Unicode Math)"]
+    F --> G["Browser localStorage Sync<br/>(Left History Sidebar · Zero Server Logging)"]
 ```
 
-| Stage | Module / Layer | What Happens |
-| :--- | :--- | :--- |
-| **01. Question & File Entry** | `ChatStudio.tsx` | Trims input (max 1,500 chars), supports up to multiple uploaded documents/images, and prepares lightweight session history. |
-| **02. Prompt Security Firewall** | `src/utils/security.ts` | Validates messages on both client and server to block prompt-injection overrides, `<script>` tags, SQL fragments, and accidental API keys/PII. |
-| **03. NLP & RAG Grounding** | `nlpPreprocessing.ts` & `rag.ts` | Uses `wink-nlp` for sentence segmentation, lemmatization, stopword removal, and POS keyword scoring to pick the most relevant document chunks. |
-| **04. Free-Model AI Gateway** | `chatCore.ts` & `healthCore.ts` | Routes queries exclusively through free OpenRouter models (`openrouter/free` and verified `:free` models). If a model is busy or times out, it automatically fails over to the next free backup model. |
-| **05. Clean Output Scrubbing** | `messageFormatting.ts` | Redacts any accidental paths/config names, removes raw Markdown `#` heading hashes, and converts raw LaTeX expressions into clean readable Unicode math. |
-| **06. Local Workspace Sync** | Browser `localStorage` | Stores sessions strictly in the browser so users can search, pin, rename, or delete any thread with zero server-side tracking. |
+### Detailed Request Lifecycle
+
+| Stage | Layer & Module | Core Operation | Privacy & Reliability Guarantee |
+| :--- | :--- | :--- | :--- |
+| **01. Input & Attachment Capture** | Frontend (`ChatStudio.tsx`) | Captures the user question (up to 1,500 chars) alongside optional PDF, DOCX, text, or image attachments. | Prevents empty or oversized payloads before any network call begins. |
+| **02. Dual Prompt Firewall** | Shared (`src/utils/security.ts`) | Scans incoming text on both browser and server for jailbreaks, role overrides, XSS/SQL signatures, and leaked API keys/PII. | Blocks malicious or sensitive prompts before they ever touch the AI gateway. |
+| **03. NLP & RAG Indexing** | Client & Server (`nlpPreprocessing.ts`, `rag.ts`) | Uses `wink-nlp` to segment sentences, remove English/Hinglish stopwords, lemmatize terms, and rank the highest-scoring document chunks. | Grounds answers strictly in relevant excerpts with source citations (`docName · Chunk #`). |
+| **04. Policy Framing & Rate Limit** | Backend (`chatCore.ts`, `sharedHelpers.ts`) | Applies sliding-window IP rate limiting and prepends non-overridable system guardrails (tone, scope, and system confidentiality). | Separates trusted system behavior from untrusted user input and uploaded file text. |
+| **05. Free-Model Failover Engine** | Backend (`healthCore.ts`, `chatCore.ts`) | Calls `OPENROUTER_API_KEY` server-side across free-only candidates (`openrouter/free` + verified `:free` models). Automatically switches on `429` busy, `5xx`, empty output, or timeout. | Zero paid credit usage (`:free` enforced) and uninterrupted replies even during peak model traffic. |
+| **06. Output Hygiene & Local Sync** | Shared (`messageFormatting.ts`) + Browser | Redacts accidental tokens or workspace paths, strips noisy `###` hashes, converts LaTeX into clean Unicode math, and saves threads locally. | Eliminates raw XSS/formatting clutter while keeping chat history 100% on the user's device. |
 
 ---
 
@@ -186,41 +183,26 @@ VelvetFAQ is organized into two seamless surfaces designed for clarity and zero 
 
 ## F&Q
 
-<details>
-<summary><strong>1. Does VelvetFAQ cost money or require paid OpenRouter credits?</strong></summary>
-<br />
-No. VelvetFAQ is configured to use only free OpenRouter models (<code>openrouter/free</code> and active <code>:free</code> models). Paid model overrides are automatically ignored so your free key stays within free-tier access.
-</details>
+**Q1. Does VelvetFAQ cost money or require paid OpenRouter credits?**  
+**Answer:** No. VelvetFAQ is strictly configured to run only on OpenRouter free models (`openrouter/free` and verified `:free` models). Even if a paid model identifier is accidentally left in environment settings, the backend automatically ignores it and routes strictly through free-tier models.
 
-<details>
-<summary><strong>2. What happens if one free model is busy or fails to reply?</strong></summary>
-<br />
-The backend automatically detects busy limits (<code>429</code>), upstream errors (<code>5xx</code>), empty outputs, or slow timeouts and immediately retries across a curated backup chain of free text and multimodal models until one responds cleanly.
-</details>
+**Q2. What happens if a free AI model is busy, slow, or stops responding?**  
+**Answer:** VelvetFAQ uses an automatic multi-model failover engine. If the primary free model returns a rate-limit (`429`), upstream error (`5xx`), empty response, or exceeds its timeout budget, the server automatically retries across backup free text or multimodal models until a clean response is generated.
 
-<details>
-<summary><strong>3. Where is my chat history saved?</strong></summary>
-<br />
-All chat threads, pinned sessions, and uploaded RAG document snippets are saved strictly inside your own browser's <code>localStorage</code>. Nothing is persisted on a remote database.
-</details>
+**Q3. Where is my chat history saved, and does VelvetFAQ collect personal data?**  
+**Answer:** Your chat threads, pinned sessions, and uploaded document chunks are stored exclusively inside your own browser's `localStorage`. VelvetFAQ has no login wall, does not track users, and keeps zero server-side conversation databases.
 
-<details>
-<summary><strong>4. Which file formats can I upload in the Chat Studio?</strong></summary>
-<br />
-You can upload <strong>PDF</strong> (<code>.pdf</code>), <strong>Word</strong> (<code>.docx</code>), <strong>Plain Text / Docs</strong> (<code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.json</code>), and <strong>Images</strong> (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.webp</code>).
-</details>
+**Q4. How does VelvetFAQ stop prompt-injection attacks and accidental secret leaks?**  
+**Answer:** Every message passes through dual client-and-server security checks (`src/utils/security.ts`) that block system-override attempts, HTML `<script>` payloads, SQL injections, and accidental API keys or sensitive identification numbers before reaching the AI layer.
 
-<details>
-<summary><strong>5. How is my OpenRouter API key protected?</strong></summary>
-<br />
-Your key stays inside backend environment variables (<code>process.env.OPENROUTER_API_KEY</code>) and is only used by server routes (<code>/api/faq/chat</code>). Client code never receives or stores the key.
-</details>
+**Q5. Which file formats are supported for Document & Image RAG Q&A?**  
+**Answer:** Inside the F&Q Chat Studio, click the `+` upload button to attach **PDF** (`.pdf`), **Word** (`.docx`), **Text & Data Docs** (`.txt`, `.md`, `.csv`, `.json`), and **Images** (`.png`, `.jpg`, `.jpeg`, `.webp`). Text documents are preprocessed with `wink-nlp` for grounded, cited answers.
 
-<details>
-<summary><strong>6. Who created VelvetFAQ?</strong></summary>
-<br />
-VelvetFAQ was designed and developed by <strong>Mohini Shukla</strong>.
-</details>
+**Q6. How is my OpenRouter API key kept secure?**  
+**Answer:** `OPENROUTER_API_KEY` is stored strictly in backend environment variables (`process.env.OPENROUTER_API_KEY`) and accessed only by server routes (`/api/faq/chat`). It is never bundled into frontend code or exposed to browser network traffic.
+
+**Q7. Who designed and built VelvetFAQ?**  
+**Answer:** VelvetFAQ was created and engineered by **Mohini Shukla**.
 
 ---
 
