@@ -8,7 +8,7 @@
 
 <br />
 
-<img src="./public/assets/aistudio/Gemini_Generated_Image_fc4be16029c0d3e6_7b8000f0.png" alt="VelvetFAQ — Privacy-First AI Chatbot Banner" width="100%" />
+<img src="./public/assets/aistudio/cleaned-velvetFAQ_fea0f04d.png" alt="VelvetFAQ — Zero-PII Guarded FAQ Intelligence Banner" width="100%" />
 
 <br /><br />
 
