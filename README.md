@@ -8,6 +8,10 @@
 
 <br />
 
+<img src="./public/assets/aistudio/Gemini_Generated_Image_fc4be16029c0d3e6_7b8000f0.png" alt="VelvetFAQ — Privacy-First AI Chatbot Banner" width="100%" />
+
+<br /><br />
+
 <!-- Tech Stack Badges -->
 ![React](https://img.shields.io/badge/React-19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
